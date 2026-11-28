@@ -31,12 +31,14 @@ func initializeRoutes(r *gin.Engine, services *services.Services) {
 	// user endpoints
 	userGroup := r.Group("/")
 	userGroup.Use(AuthMiddleware())
-	// app sections: a route answers 402 when every quota key it lists is 0 in the student's plan
+	// app sections: an action answers 402 when every quota key it lists is 0 in the student's plan; reads (GET) stay
+	// open so that a closed section is still shown, except GET /gmail/connect which starts the Gmail connection
 	access := newAccessCache(quotaSource(services))
 	// shared by applying and outreach: Gmail and the outgoing emails (outreach composer, scheduled list)
-	eitherGroup := userGroup.Group("/", requireAccess(access, core.QuotaAppApplications, core.QuotaAppOutreach))
+	either := requireAccess(access, core.QuotaAppApplications, core.QuotaAppOutreach)
+	eitherGroup := userGroup.Group("/", forActions(either))
 	{
-		eitherGroup.GET("/gmail/connect", handlers.ConnectGmail(services.Gmail))
+		eitherGroup.GET("/gmail/connect", either, handlers.ConnectGmail(services.Gmail))
 		eitherGroup.GET("/gmail/status", handlers.GmailStatus(services.Gmail))
 		eitherGroup.DELETE("/gmail/connection", handlers.RevokeGmail(services.Gmail))
 		eitherGroup.POST("/emails", handlers.SendEmail(services.Email))
@@ -47,7 +49,7 @@ func initializeRoutes(r *gin.Engine, services *services.Services) {
 		eitherGroup.PATCH("/emails/:id", handlers.UpdateEmail(services.Email))
 		eitherGroup.DELETE("/emails/:id", handlers.CancelEmail(services.Email))
 	}
-	applicationsGroup := userGroup.Group("/", requireAccess(access, core.QuotaAppApplications))
+	applicationsGroup := userGroup.Group("/", forActions(requireAccess(access, core.QuotaAppApplications)))
 	{
 		applicationsGroup.POST("/emails/draft", handlers.DraftEmail(services.Email))
 		applicationsGroup.POST("/applications", handlers.Apply(services.Application))
@@ -62,7 +64,7 @@ func initializeRoutes(r *gin.Engine, services *services.Services) {
 		applicationsGroup.POST("/applications/:id/follow-up/draft", handlers.DraftFollowUp(services.Application))
 		applicationsGroup.POST("/applications/:id/follow-up", handlers.FollowUp(services.Application))
 	}
-	outreachGroup := userGroup.Group("/", requireAccess(access, core.QuotaAppOutreach))
+	outreachGroup := userGroup.Group("/", forActions(requireAccess(access, core.QuotaAppOutreach)))
 	{
 		outreachGroup.POST("/emails/draft-from-link", handlers.DraftFromLink(services.Email))
 		outreachGroup.POST("/recruiters/search", handlers.SearchRecruiters(services.Recruiter))
