@@ -1,6 +1,7 @@
 package router
 
 import (
+	"9itchi-email-api/core"
 	"9itchi-email-api/handlers"
 	"9itchi-email-api/services"
 
@@ -30,35 +31,45 @@ func initializeRoutes(r *gin.Engine, services *services.Services) {
 	// user endpoints
 	userGroup := r.Group("/")
 	userGroup.Use(AuthMiddleware())
+	// app sections: a route answers 402 when every quota key it lists is 0 in the student's plan
+	access := newAccessCache(quotaSource(services))
+	// shared by applying and outreach: Gmail and the outgoing emails (outreach composer, scheduled list)
+	eitherGroup := userGroup.Group("/", requireAccess(access, core.QuotaAppApplications, core.QuotaAppOutreach))
 	{
-		userGroup.GET("/gmail/connect", handlers.ConnectGmail(services.Gmail))
-		userGroup.GET("/gmail/status", handlers.GmailStatus(services.Gmail))
-		userGroup.DELETE("/gmail/connection", handlers.RevokeGmail(services.Gmail))
-		userGroup.POST("/emails/draft", handlers.DraftEmail(services.Email))
-		userGroup.POST("/emails/draft-from-link", handlers.DraftFromLink(services.Email))
-		userGroup.POST("/emails", handlers.SendEmail(services.Email))
-		userGroup.POST("/emails/schedule", handlers.ScheduleEmail(services.Email))
-		userGroup.GET("/emails", handlers.ListEmails(services.Email))
-		userGroup.GET("/emails/attachment-names", handlers.AttachmentNames(services.Email))
-		userGroup.GET("/emails/:id", handlers.GetEmail(services.Email))
-		userGroup.PATCH("/emails/:id", handlers.UpdateEmail(services.Email))
-		userGroup.DELETE("/emails/:id", handlers.CancelEmail(services.Email))
-		userGroup.POST("/applications", handlers.Apply(services.Application))
-		userGroup.GET("/applications", handlers.ListApplications(services.Application))
-		userGroup.GET("/applications/allowance", handlers.Allowance(services.Email))
-		userGroup.POST("/applications/match", handlers.Match(services.Match))
-		userGroup.GET("/applications/match", handlers.FindMatch(services.Match))
-		userGroup.POST("/applications/scores", handlers.Score(services.Score))
-		userGroup.GET("/applications/scores", handlers.FindScores(services.Score))
-		userGroup.PATCH("/applications/:id", handlers.UpdateApplication(services.Application))
-		userGroup.POST("/applications/:id/send", handlers.SendApplicationNow(services.Application))
-		userGroup.POST("/applications/:id/follow-up/draft", handlers.DraftFollowUp(services.Application))
-		userGroup.POST("/applications/:id/follow-up", handlers.FollowUp(services.Application))
-		userGroup.POST("/recruiters/search", handlers.SearchRecruiters(services.Recruiter))
-		userGroup.POST("/recruiters/company", handlers.CompanyRecruiters(services.Recruiter))
-		userGroup.GET("/recruiters", handlers.ListRecruiters(services.Recruiter))
-		userGroup.GET("/recruiters/allowance", handlers.RecruiterAllowance(services.Recruiter))
-		userGroup.POST("/recruiters/:id/draft", handlers.DraftForRecruiter(services.Email))
+		eitherGroup.GET("/gmail/connect", handlers.ConnectGmail(services.Gmail))
+		eitherGroup.GET("/gmail/status", handlers.GmailStatus(services.Gmail))
+		eitherGroup.DELETE("/gmail/connection", handlers.RevokeGmail(services.Gmail))
+		eitherGroup.POST("/emails", handlers.SendEmail(services.Email))
+		eitherGroup.POST("/emails/schedule", handlers.ScheduleEmail(services.Email))
+		eitherGroup.GET("/emails", handlers.ListEmails(services.Email))
+		eitherGroup.GET("/emails/attachment-names", handlers.AttachmentNames(services.Email))
+		eitherGroup.GET("/emails/:id", handlers.GetEmail(services.Email))
+		eitherGroup.PATCH("/emails/:id", handlers.UpdateEmail(services.Email))
+		eitherGroup.DELETE("/emails/:id", handlers.CancelEmail(services.Email))
+	}
+	applicationsGroup := userGroup.Group("/", requireAccess(access, core.QuotaAppApplications))
+	{
+		applicationsGroup.POST("/emails/draft", handlers.DraftEmail(services.Email))
+		applicationsGroup.POST("/applications", handlers.Apply(services.Application))
+		applicationsGroup.GET("/applications", handlers.ListApplications(services.Application))
+		applicationsGroup.GET("/applications/allowance", handlers.Allowance(services.Email))
+		applicationsGroup.POST("/applications/match", handlers.Match(services.Match))
+		applicationsGroup.GET("/applications/match", handlers.FindMatch(services.Match))
+		applicationsGroup.POST("/applications/scores", handlers.Score(services.Score))
+		applicationsGroup.GET("/applications/scores", handlers.FindScores(services.Score))
+		applicationsGroup.PATCH("/applications/:id", handlers.UpdateApplication(services.Application))
+		applicationsGroup.POST("/applications/:id/send", handlers.SendApplicationNow(services.Application))
+		applicationsGroup.POST("/applications/:id/follow-up/draft", handlers.DraftFollowUp(services.Application))
+		applicationsGroup.POST("/applications/:id/follow-up", handlers.FollowUp(services.Application))
+	}
+	outreachGroup := userGroup.Group("/", requireAccess(access, core.QuotaAppOutreach))
+	{
+		outreachGroup.POST("/emails/draft-from-link", handlers.DraftFromLink(services.Email))
+		outreachGroup.POST("/recruiters/search", handlers.SearchRecruiters(services.Recruiter))
+		outreachGroup.POST("/recruiters/company", handlers.CompanyRecruiters(services.Recruiter))
+		outreachGroup.GET("/recruiters", handlers.ListRecruiters(services.Recruiter))
+		outreachGroup.GET("/recruiters/allowance", handlers.RecruiterAllowance(services.Recruiter))
+		outreachGroup.POST("/recruiters/:id/draft", handlers.DraftForRecruiter(services.Email))
 	}
 
 	// admin endpoints
@@ -83,4 +94,12 @@ func initializeRoutes(r *gin.Engine, services *services.Services) {
 
 	// Fallback
 	r.NoRoute(handlers.NoRoute)
+}
+
+// quotaSource is the payments-api client, or nil when none is wired (no section closed).
+func quotaSource(s *services.Services) core.QuotaSource {
+	if s == nil || s.Clients == nil || s.Clients.Payments == nil {
+		return nil
+	}
+	return s.Clients.Payments
 }

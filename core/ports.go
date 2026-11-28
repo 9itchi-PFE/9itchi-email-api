@@ -42,6 +42,10 @@ const (
 	// QuotaRecruiterSearches is the daily limit (Tunis day) of recruiter searches (absent or negative: no limit;
 	// 0: none). The same search again the same day is not counted.
 	QuotaRecruiterSearches = "recruiter_searches_per_day"
+	// QuotaAppApplications and QuotaAppOutreach set to 0 close the applications and the outreach (recruiters,
+	// link page) sections of the app (402 on their routes); any other value or absent = open.
+	QuotaAppApplications = "app_applications"
+	QuotaAppOutreach     = "app_outreach"
 )
 
 // GoogleToken is an OAuth2 token pair stored (encrypted) per user.
