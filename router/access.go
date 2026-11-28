@@ -94,6 +94,18 @@ func requireAccess(cache *accessCache, keys ...string) gin.HandlerFunc {
 	}
 }
 
+// forActions runs guard on actions only: GET and HEAD (reads of the student's own data, stored AI results included)
+// always pass, so that a closed section is still shown. A GET that starts something takes the guard itself.
+func forActions(guard gin.HandlerFunc) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		if c.Request.Method == http.MethodGet || c.Request.Method == http.MethodHead {
+			c.Next()
+			return
+		}
+		guard(c)
+	}
+}
+
 // sectionOpen says whether any key is open (not set to 0).
 func sectionOpen(q map[string]int, keys []string) bool {
 	for _, k := range keys {

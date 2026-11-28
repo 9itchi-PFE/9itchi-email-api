@@ -2,12 +2,17 @@ package router
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
 	"9itchi-email-api/core"
+	"9itchi-email-api/pkg/payments"
+	"9itchi-email-api/services"
+	"9itchi-email-api/utils"
 
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/assert"
@@ -90,4 +95,46 @@ func TestRequireAccessCachesPerUser(t *testing.T) {
 	now = now.Add(accessCacheTTL + time.Second)
 	accessCode(r)
 	assert.Equal(t, 2, src.calls)
+}
+
+// planRouter is the real route table with payments-api answering quotas for every student. Services are nil: a
+// route the access check lets through fails in its handler (recovered, never 402), a closed one answers 402.
+func planRouter(t *testing.T, quotas map[string]int) *gin.Engine {
+	t.Setenv("ITCHI_SECRET_KEY", strings.Repeat("s", 32))
+	t.Setenv("ITCHI_ENCRYPTION_KEY", strings.Repeat("e", 32))
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_ = json.NewEncoder(w).Encode(map[string]any{"quotas": quotas})
+	}))
+	t.Cleanup(srv.Close)
+	gin.SetMode(gin.TestMode)
+	return InitializeRouter(&services.Services{Clients: &services.Clients{Payments: payments.New(srv.URL, "k")}})
+}
+
+func routeCode(t *testing.T, r *gin.Engine, method, path string) int {
+	req := httptest.NewRequest(method, path, strings.NewReader("{}"))
+	req.Header.Set("Authorization", "Bearer "+tokenFor(t, "candidate", utils.TokenAccess))
+	req.Header.Set("Content-Type", "application/json")
+	w := httptest.NewRecorder()
+	r.ServeHTTP(w, req)
+	return w.Code
+}
+
+func TestClosedSectionsShowReadsOnly(t *testing.T) {
+	r := planRouter(t, map[string]int{"app_applications": 0, "app_outreach": 0})
+	id := "00000000-0000-0000-0000-000000000001"
+	for _, path := range []string{"/applications", "/applications/allowance", "/applications/match", "/applications/scores",
+		"/recruiters", "/recruiters/allowance", "/emails", "/emails/" + id, "/emails/attachment-names", "/gmail/status"} {
+		assert.NotEqual(t, http.StatusPaymentRequired, routeCode(t, r, http.MethodGet, path), "GET %s stays open", path)
+	}
+	for _, rt := range [][2]string{{http.MethodGet, "/gmail/connect"}, {http.MethodPost, "/applications"},
+		{http.MethodPost, "/applications/match"}, {http.MethodPost, "/emails"}, {http.MethodPost, "/recruiters/search"},
+		{http.MethodPatch, "/emails/" + id}, {http.MethodDelete, "/gmail/connection"}} {
+		assert.Equal(t, http.StatusPaymentRequired, routeCode(t, r, rt[0], rt[1]), "%s %s is an action", rt[0], rt[1])
+	}
+}
+
+func TestEitherSectionOpensSharedActions(t *testing.T) {
+	r := planRouter(t, map[string]int{"app_applications": 0, "app_outreach": 1})
+	assert.NotEqual(t, http.StatusPaymentRequired, routeCode(t, r, http.MethodGet, "/gmail/connect"))
+	assert.Equal(t, http.StatusPaymentRequired, routeCode(t, r, http.MethodPost, "/applications"))
 }
