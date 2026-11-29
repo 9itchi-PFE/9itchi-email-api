@@ -164,12 +164,10 @@ func (s *recruiterService) Search(ctx context.Context, userID string, req api.Re
 	if len(q.Skills) > maxSearchSkills {
 		q.Skills = q.Skills[:maxSearchSkills]
 	}
-	key, _ := json.Marshal(prospectQuery{
-		Skills: q.Skills, Keywords: q.Keywords, Goal: q.Goal, Contract: q.Contract, Country: q.Country,
-		City: strings.ToLower(q.City), Contacts: q.Contacts,
-	})
-	sum := sha256.Sum256(key)
-	hash := hex.EncodeToString(sum[:])
+	if q.City == "" && q.Country == "TN" {
+		q.City = cityOfGoal(q.Goal)
+	}
+	key, hash := searchKey(q)
 	start, _ := s.tunisDay()
 
 	if prev, err := s.Repo.LatestSearch(ctx, userID, hash, start); err == nil {
@@ -182,8 +180,14 @@ func (s *recruiterService) Search(ctx context.Context, userID string, req api.Re
 		return nil, repoError(err, "search not found")
 	}
 
-	if _, apiErr := s.searchLeft(ctx, userID); apiErr != nil {
+	allowance, apiErr := s.searchLeft(ctx, userID)
+	if apiErr != nil {
 		return nil, apiErr
+	}
+	if allowance.Remaining != nil && *allowance.Remaining < q.Contacts {
+		// Each person found takes one credit: ask only for what is left today.
+		q.Contacts = *allowance.Remaining
+		key, hash = searchKey(q)
 	}
 
 	pctx, cancel := context.WithTimeout(ctx, prospectTimeout)
@@ -193,7 +197,7 @@ func (s *recruiterService) Search(ctx context.Context, userID string, req api.Re
 		return nil, repoError(err, "search not found")
 	}
 	search, saved, err := s.Repo.SaveSearch(ctx, &db.RecruiterSearch{
-		UserID: userID, Query: key, QueryHash: hash, Provider: searchProvider,
+		UserID: userID, Query: key, QueryHash: hash, Provider: searchProvider, Credits: len(picks),
 		Stats: &db.SearchStats{
 			CompaniesFromPool: stats.CompaniesFromPool, CompaniesDiscovered: stats.CompaniesDiscovered,
 			ContactsFromPool: stats.ContactsFromPool, ContactsFound: stats.ContactsFound,
@@ -203,6 +207,16 @@ func (s *recruiterService) Search(ctx context.Context, userID string, req api.Re
 		return nil, repoError(err, "search not found")
 	}
 	return s.searchResponse(ctx, userID, search, saved, false, stats)
+}
+
+// searchKey is a normalized search as stored (JSON) and its hash, the key of "same search again today".
+func searchKey(q prospectQuery) ([]byte, string) {
+	key, _ := json.Marshal(prospectQuery{
+		Skills: q.Skills, Keywords: q.Keywords, Goal: q.Goal, Contract: q.Contract, Country: q.Country,
+		City: strings.ToLower(q.City), Contacts: q.Contacts,
+	})
+	sum := sha256.Sum256(key)
+	return key, hex.EncodeToString(sum[:])
 }
 
 func (s *recruiterService) searchResponse(ctx context.Context, userID string, search *db.RecruiterSearch, rows []db.Recruiter, cached bool, stats api.ProspectStats) (*api.RecruiterSearchResponse, *models.ApiError) {

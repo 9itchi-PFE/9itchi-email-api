@@ -30,6 +30,37 @@ func init() {
 		january february march april may june july august september october november december`) {
 		goalStopWords[fold(w)] = true
 	}
+	for _, c := range tunisianCities {
+		for _, w := range words(c) {
+			goalStopWords[w] = true
+		}
+	}
+}
+
+// tunisianCities are the places of Tunisia a goal may name (folded): the governorates' cities and the business
+// areas students write. A goal naming one gives the search its city when the student did not pick one.
+var tunisianCities = []string{
+	"tunis", "ariana", "ben arous", "manouba", "la marsa", "nabeul", "hammamet", "bizerte", "zaghouan", "beja",
+	"jendouba", "le kef", "siliana", "sousse", "monastir", "mahdia", "sfax", "kairouan", "kasserine", "sidi bouzid",
+	"gabes", "medenine", "djerba", "zarzis", "tataouine", "gafsa", "tozeur", "kebili",
+}
+
+// cityOfGoal is the first Tunisian city a goal names (folded), "" when none.
+func cityOfGoal(goal string) string {
+	text := " " + wordText(goal) + " "
+	best, at := "", -1
+	for _, c := range tunisianCities {
+		if i := strings.Index(text, " "+c+" "); i >= 0 && (at < 0 || i < at) {
+			best, at = c, i
+		}
+	}
+	return best
+}
+
+// sameCity says whether a company's city is the city searched (both folded, word for word; "" never matches).
+func sameCity(companyCity, city string) bool {
+	c, want := wordText(companyCity), wordText(city)
+	return c != "" && want != "" && strings.Contains(" "+c+" ", " "+want+" ")
 }
 
 // fold lower-cases and removes accents: "Développeur" becomes "developpeur".

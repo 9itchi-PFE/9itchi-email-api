@@ -460,7 +460,7 @@ func TestRecruiterSearchPoolHitAsksNoProvider(t *testing.T) {
 	assert.Equal(t, "rh@gamma.tn", out.Items[0].Email)
 	assert.Equal(t, []string{"python", "data"}, out.Items[0].MatchedKeywords)
 	assert.Zero(t, h.finder.calls, "the pool had someone")
-	assert.Zero(t, h.disc.calls, "enough companies")
+	assert.Equal(t, "tunis", h.disc.got.City, "the goal names Tunis and no pool company is there: discovery looks in Tunis")
 	assert.Equal(t, api.ProspectStats{CompaniesFromPool: 1, ContactsFromPool: 1}, out.Stats)
 }
 
@@ -518,13 +518,13 @@ func TestRecruiterSearchFinderErrorIsSkipped(t *testing.T) {
 
 func TestRecruiterSearchAgainTodayIsNotCounted(t *testing.T) {
 	h := newRecruiterHarness(map[string]int{core.QuotaRecruiterSearches: 2})
-	first, apiErr := h.svc.Search(context.Background(), uid, searchReq(0, "React"))
+	first, apiErr := h.svc.Search(context.Background(), uid, searchReq(1, "React"))
 	require.Nil(t, apiErr)
 	require.NotNil(t, first.Allowance.Remaining)
 	assert.Equal(t, 1, *first.Allowance.Remaining)
 
 	again, apiErr := h.svc.Search(context.Background(), uid, api.RecruiterSearchRequest{ResumeID: resumID,
-		Goal: "PFE  de 6 mois en DATA à Tunis", Contract: "pfe", Keywords: []string{" react"}, Country: "tn", Contacts: 5})
+		Goal: "PFE  de 6 mois en DATA à Tunis", Contract: "pfe", Keywords: []string{" react"}, Country: "tn", Contacts: 1})
 	require.Nil(t, apiErr)
 	assert.True(t, again.Cached)
 	assert.Equal(t, first.SearchID, again.SearchID)
@@ -538,7 +538,7 @@ func TestRecruiterSearchAgainTodayIsNotCounted(t *testing.T) {
 	require.NotNil(t, apiErr)
 	assert.Equal(t, http.StatusPaymentRequired, apiErr.Code)
 	assert.Contains(t, apiErr.Error.Error(), "daily limit")
-	again, apiErr = h.svc.Search(context.Background(), uid, searchReq(0, "React"))
+	again, apiErr = h.svc.Search(context.Background(), uid, searchReq(1, "React"))
 	require.Nil(t, apiErr, "a search already made today still comes back at the limit")
 	assert.True(t, again.Cached)
 }
@@ -625,4 +625,63 @@ func TestSearchTerms(t *testing.T) {
 	assert.Equal(t, 1, titleBucket("CTO", "1001-5000"))
 	assert.Equal(t, 2, titleBucket("Head of Data", "201-500"))
 	assert.Equal(t, 1, titleBucket("Comptable", ""))
+}
+
+func TestRecruiterSearchAsksOnlyWhatIsLeft(t *testing.T) {
+	h := newRecruiterHarness(map[string]int{core.QuotaRecruiterSearches: 3})
+	h.disc.out = []core.Company{
+		{Domain: "beta.tn", Name: "Beta", Description: "Python.", Country: "TN"},
+		{Domain: "gamma.tn", Name: "Gamma", Description: "Python.", Country: "TN"},
+		{Domain: "delta.tn", Name: "Delta", Description: "Python.", Country: "TN"},
+	}
+	first, apiErr := h.svc.Search(context.Background(), uid, searchReq(2, "Python"))
+	require.Nil(t, apiErr)
+	require.Len(t, first.Items, 2)
+	assert.Equal(t, 2, first.Allowance.Used, "one credit per person found")
+	assert.Equal(t, 1, *first.Allowance.Remaining)
+
+	// Five asked with one credit left: only one person comes back, and only one credit is taken.
+	out, apiErr := h.svc.Search(context.Background(), uid, searchReq(5, "Data"))
+	require.Nil(t, apiErr)
+	assert.Len(t, out.Items, 1)
+	assert.Equal(t, 3, out.Allowance.Used)
+	assert.Zero(t, *out.Allowance.Remaining)
+	assert.Contains(t, string(h.repo.searches[1].Query), `"contacts":1`, "stored as the search made")
+
+	_, apiErr = h.svc.Search(context.Background(), uid, searchReq(5, "Go"))
+	require.NotNil(t, apiErr)
+	assert.Equal(t, http.StatusPaymentRequired, apiErr.Code)
+}
+
+func TestRecruiterSearchPrefersTheCity(t *testing.T) {
+	h := newRecruiterHarness(nil)
+	h.offers.out = []core.OfferCompany{
+		{Company: "Acme", Domain: "acme.tn", Description: "Python.", City: "Tunis", Country: "TN", MatchedTerms: []string{"Python"}},
+		{Company: "Sfaxtech", Domain: "sfaxtech.tn", Description: "Python.", City: "Sfax", Country: "TN", MatchedTerms: []string{"Python"}},
+	}
+	req := searchReq(1, "Python")
+	req.Goal = "PFE en data à Sfax"
+	out, apiErr := h.svc.Search(context.Background(), uid, req)
+	require.Nil(t, apiErr)
+	require.Len(t, out.Items, 1)
+	assert.Equal(t, "sfaxtech.tn", out.Items[0].Domain, "the company in the city of the goal first")
+	assert.NotContains(t, h.offers.got, "sfax", "a city is a place, not a keyword")
+	assert.Zero(t, h.disc.calls, "one company in Sfax for one person: no discovery")
+
+	h = newRecruiterHarness(nil)
+	h.offers.out = []core.OfferCompany{{Company: "Acme", Domain: "acme.tn", Description: "Python.", City: "Tunis", Country: "TN"}}
+	req = searchReq(1, "Python")
+	req.City = "Sousse"
+	_, apiErr = h.svc.Search(context.Background(), uid, req)
+	require.Nil(t, apiErr)
+	assert.Equal(t, 1, h.disc.calls, "no company in Sousse yet: discovery looks there")
+	assert.Equal(t, "Sousse", h.disc.got.City)
+}
+
+func TestCityOfGoal(t *testing.T) {
+	assert.Equal(t, "sfax", cityOfGoal("Stage PFE à SFAX puis Tunis"))
+	assert.Equal(t, "ben arous", cityOfGoal("PFE data, Ben Arous"))
+	assert.Equal(t, "", cityOfGoal("PFE en data"))
+	assert.True(t, sameCity("Sidi Bouzid", "sidi bouzid"))
+	assert.False(t, sameCity("", "tunis"))
 }
