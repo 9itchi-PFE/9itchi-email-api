@@ -39,7 +39,7 @@ const (
 	// QuotaAIDrafts is the monthly limit of letters written by the AI (absent: no limit; 0: none). A letter
 	// already written for the same offer and CV, given back again, is not counted.
 	QuotaAIDrafts = "ai_drafts_per_month"
-	// QuotaRecruiterSearches is the daily limit (Tunis day) of recruiter searches (absent or negative: no limit;
+	// QuotaRecruiterSearches is the daily limit (Tunis day) of recruiters found, one credit per person (absent or negative: no limit;
 	// 0: none). The same search again the same day is not counted.
 	QuotaRecruiterSearches = "recruiter_searches_per_day"
 	// QuotaAppApplications and QuotaAppOutreach set to 0 close the applications and the outreach (recruiters,

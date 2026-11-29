@@ -52,11 +52,13 @@ type prospectQuery struct {
 	Contacts int      `json:"contacts"`
 }
 
-// candidate is a company that may fit the search, best first by order.
+// candidate is a company that may fit the search, best first by order. Companies in the city searched come first.
 type candidate struct {
 	company db.Company // ID "" while it is not in the pool (an offer's company without a domain)
 	matched []string
 	order   int
+	// local: the company is in the city searched (ranked first).
+	local bool
 }
 
 // prospect is one person picked for the search.
@@ -97,6 +99,7 @@ func (s *recruiterService) prospect(ctx context.Context, userID string, q prospe
 			}
 		}
 		if prev, ok := byKey[key]; ok {
+			prev.local = prev.local || sameCity(c.City, q.City)
 			for _, t := range matched {
 				if !slices.Contains(prev.matched, t) {
 					prev.matched = append(prev.matched, t)
@@ -104,7 +107,7 @@ func (s *recruiterService) prospect(ctx context.Context, userID string, q prospe
 			}
 			return false
 		}
-		cand := &candidate{company: c, matched: matched, order: len(cands)}
+		cand := &candidate{company: c, matched: matched, order: len(cands), local: sameCity(c.City, q.City)}
 		byKey[key] = cand
 		cands = append(cands, cand)
 		return true
@@ -154,9 +157,22 @@ func (s *recruiterService) prospect(ctx context.Context, userID string, q prospe
 	}
 	sortCandidates(cands)
 
-	if len(cands) < q.Contacts && len(terms) > 0 {
+	// near counts the companies that fit the place: in the city when one is asked, else all of them.
+	near := func() int {
+		if q.City == "" {
+			return len(cands)
+		}
+		n := 0
+		for _, c := range cands {
+			if c.local {
+				n++
+			}
+		}
+		return n
+	}
+	if near() < q.Contacts && len(terms) > 0 {
 		for _, d := range s.Discoverers {
-			if len(cands) >= q.Contacts || ctx.Err() != nil {
+			if near() >= q.Contacts || ctx.Err() != nil {
 				break
 			}
 			if !d.Ready() {
@@ -471,7 +487,7 @@ func usableContacts(rows []db.Contact) []db.Contact {
 
 func sortCandidates(cands []*candidate) {
 	slices.SortStableFunc(cands, func(a, b *candidate) int {
-		return cmp.Or(cmp.Compare(len(b.matched), len(a.matched)), cmp.Compare(a.order, b.order))
+		return cmp.Or(cmp.Compare(boolInt(b.local), boolInt(a.local)), cmp.Compare(len(b.matched), len(a.matched)), cmp.Compare(a.order, b.order))
 	})
 	for i, c := range cands {
 		c.order = i
