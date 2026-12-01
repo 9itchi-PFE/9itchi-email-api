@@ -61,7 +61,7 @@ func (e *QuickEnrich) Find(ctx context.Context, q core.ContactQuery) (*core.Cont
 		return &core.ContactLookup{}, nil
 	}
 	params := url.Values{"company_url": {q.Domain}, "has_email": {"true"}, "page": {"1"}}
-	resp, err := e.cfg.send("quickenrich", e.keys(), func(key string) (*http.Request, error) {
+	resp, key, err := e.cfg.send("quickenrich", e.keys(), func(key string) (*http.Request, error) {
 		req, err := http.NewRequestWithContext(ctx, http.MethodGet, e.base()+"/api/employees/dataset-search?"+params.Encode(), nil)
 		if err == nil {
 			req.Header.Set("Authorization", "Bearer "+key)
@@ -101,12 +101,14 @@ func (e *QuickEnrich) Find(ctx context.Context, q core.ContactQuery) (*core.Cont
 	var people []quickEnrichPerson
 	_ = json.Unmarshal(out.Data, &people)
 	lookup := &core.ContactLookup{Domain: q.Domain}
+	credits := 0
 	if len(people) > 0 {
-		lookup.Credits = 1
+		credits = 1
 	}
 	if out.Meta.CreditsUsed != nil && *out.Meta.CreditsUsed >= 0 {
-		lookup.Credits = *out.Meta.CreditsUsed
+		credits = *out.Meta.CreditsUsed
 	}
+	lookup.Spend(key, credits)
 	slices.SortStableFunc(people, func(x, y quickEnrichPerson) int {
 		return cmp.Compare(apolloTitleRank(y.Title), apolloTitleRank(x.Title))
 	})

@@ -81,11 +81,12 @@ func InitServices(config utils.AppConfig, repos *repositories.Repositories) (*Se
 		Resumes: clients.Resume, Tracker: clients.Tracker, Scheduler: clients.Schedule, Quotas: clients.Payments,
 		Events: events, Config: config, Drafts: repos.Draft, Offers: clients.Job, Recruiters: repos.Recruiter,
 	})
-	// Each key is an account with its own monthly allowance: the cap is per key.
+	// Each key is an account with its own monthly allowance: the cap is per key, times the keys the provider has
+	// now (the admin's when set, else the env ones).
 	caps := map[string]int{
-		"hunter":      config.HunterMonthlyCap * max(recruiters.KeyCount(config.HunterAPIKey), 1),
-		"apollo":      config.ApolloMonthlyCap * max(recruiters.KeyCount(config.ApolloAPIKey), 1),
-		"quickenrich": config.QuickEnrichMonthlyCap * max(recruiters.KeyCount(config.QuickEnrichAPIKey), 1),
+		"hunter":      config.HunterMonthlyCap,
+		"apollo":      config.ApolloMonthlyCap,
+		"quickenrich": config.QuickEnrichMonthlyCap,
 	}
 	// The providers of the chain that spend credits (the capped ones), listed on every day of the admin stats.
 	var creditProviders []string
@@ -99,7 +100,7 @@ func InitServices(config utils.AppConfig, repos *repositories.Repositories) (*Se
 	}
 	recruiter := NewRecruiterService(RecruiterDeps{
 		Repo: repos.Recruiter, Pool: repos.Prospect, Offers: clients.Job, Finders: finders, Discoverers: discoverers,
-		Caps:    caps,
+		Caps: caps, KeyCount: rcfg.KeyCount,
 		Credits: credits.Report, Skills: clients.Resume, Quotas: clients.Payments, Config: config,
 	})
 	return &Services{

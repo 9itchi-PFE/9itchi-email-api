@@ -47,7 +47,7 @@ func TestQuickEnrichFind(t *testing.T) {
 
 	got, err := e.Find(ctx, core.ContactQuery{Domain: "x.tn", MaxCredits: 5})
 	require.NoError(t, err)
-	assert.Equal(t, &core.ContactLookup{Credits: 1, Domain: "x.tn", Company: "X SA", Contacts: []core.Contact{
+	assert.Equal(t, &core.ContactLookup{Credits: 1, KeyCredits: map[string]int{"key": 1}, Domain: "x.tn", Company: "X SA", Contacts: []core.Contact{
 		{Email: "sarra@x.tn", FirstName: "Sarra", LastName: "Gharbi", Title: "HR Manager", Department: "hr",
 			LinkedInURL: "https://www.linkedin.com/in/sarra", Confidence: 85, Verification: "valid"},
 		{Email: "ali@x.tn", FirstName: "Ali", LastName: "Ben", Title: "Software Engineer", Department: "other", Confidence: 60},

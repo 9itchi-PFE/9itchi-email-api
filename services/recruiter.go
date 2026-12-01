@@ -58,14 +58,16 @@ type RecruiterDeps struct {
 	// Finders are the contact finders in chain order; Discoverers the company discoverers.
 	Finders     []core.ContactFinder
 	Discoverers []core.CompanyDiscoverer
-	// Caps is the monthly credit cap per provider name (absent: no cap). Credits receives the credits a provider
-	// spent (statistics-api); nil drops them.
-	Caps    map[string]int
-	Credits func(provider string, amount int64)
-	Skills  core.SkillSource
-	Quotas  core.QuotaSource
-	Config  utils.AppConfig
-	Now     func() time.Time
+	// Caps is the monthly credit cap per provider name and per key (absent: no cap); KeyCount tells how many keys
+	// the provider has now (nil: one). Credits receives the credits a provider spent and the key charged
+	// (statistics-api); nil drops them.
+	Caps     map[string]int
+	KeyCount func(provider string) int
+	Credits  func(provider string, amount int64, key string)
+	Skills   core.SkillSource
+	Quotas   core.QuotaSource
+	Config   utils.AppConfig
+	Now      func() time.Time
 }
 
 type recruiterService struct {

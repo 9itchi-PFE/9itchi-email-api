@@ -13,7 +13,10 @@ import (
 func TestSplitKeys(t *testing.T) {
 	assert.Equal(t, []string{"a", "b"}, splitKeys(" a, ,b,a "))
 	assert.Empty(t, splitKeys(""))
-	assert.Equal(t, 2, KeyCount("a,b"))
+	assert.Equal(t, 2, Config{HunterAPIKey: "a,b"}.KeyCount("hunter"))
+	admin := Config{HunterAPIKey: "a,b", Token: func(string) string { return "x,y,z" }}
+	assert.Equal(t, 3, admin.KeyCount("hunter"), "the admin keys win over the env ones")
+	assert.Zero(t, Config{Token: func(string) string { return "" }}.KeyCount("apollo"), "no admin token, no env key")
 }
 
 func TestKeyRingTakesTurnsAndRestsRefusedKeys(t *testing.T) {
@@ -42,7 +45,7 @@ func TestSendFallsBackToTheNextKey(t *testing.T) {
 	c := Config{}
 	keys := []string{"spent-key", "good-key"}
 	for range 2 {
-		resp, err := c.send("test-provider", keys, func(key string) (*http.Request, error) {
+		resp, used, err := c.send("test-provider", keys, func(key string) (*http.Request, error) {
 			req, err := http.NewRequest(http.MethodGet, srv.URL, nil)
 			if err == nil {
 				req.Header.Set("x-api-key", key)
@@ -52,6 +55,7 @@ func TestSendFallsBackToTheNextKey(t *testing.T) {
 		require.NoError(t, err)
 		resp.Body.Close()
 		assert.Equal(t, http.StatusOK, resp.StatusCode)
+		assert.Equal(t, "good-key", used, "the key that served is told")
 	}
 	assert.Equal(t, []string{"spent-key", "good-key", "good-key"}, seen, "the refused key rests, the next call skips it")
 }

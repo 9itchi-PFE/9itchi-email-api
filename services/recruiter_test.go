@@ -276,12 +276,13 @@ func (m *memPool) SaveCredits(_ context.Context, provider string, credits int) e
 
 // testFinder answers two people at the domain asked for (a CTO and a recruiter with a verified address).
 type testFinder struct {
-	name    string
-	ready   bool
-	credits int
-	err     error
-	calls   int
-	got     []core.ContactQuery
+	name       string
+	ready      bool
+	credits    int
+	keyCredits map[string]int
+	err        error
+	calls      int
+	got        []core.ContactQuery
 }
 
 func (f *testFinder) Name() string { return f.name }
@@ -294,7 +295,7 @@ func (f *testFinder) Find(_ context.Context, q core.ContactQuery) (*core.Contact
 	if f.err != nil {
 		return nil, f.err
 	}
-	return &core.ContactLookup{Credits: f.credits, Contacts: []core.Contact{
+	return &core.ContactLookup{Credits: f.credits, KeyCredits: f.keyCredits, Contacts: []core.Contact{
 		{Email: "CTO@" + q.Domain, FirstName: "Karim", LastName: "Sassi", Title: "CTO", Department: "executive", Confidence: 95},
 		{Email: "sarra@" + q.Domain, FirstName: "Sarra", LastName: "Gharbi", Title: "Responsable RH", Department: "hr",
 			Confidence: 80, Verification: "valid"},
@@ -366,7 +367,7 @@ func newRecruiterHarness(quotas map[string]int) *recruiterHarness {
 	h.svc = NewRecruiterService(RecruiterDeps{
 		Repo: h.repo, Pool: h.pool, Offers: h.offers, Finders: []core.ContactFinder{h.finder},
 		Discoverers: []core.CompanyDiscoverer{h.disc}, Caps: map[string]int{"hunter": 50},
-		Credits: func(p string, n int64) { h.credited[p] += n },
+		Credits: func(p string, n int64, _ string) { h.credited[p] += n },
 		Skills:  fakeSkills{skills: []string{"Go", "react", "GO", " SQL "}}, Quotas: mapQuota(quotas),
 		Config: testCfg, Now: at,
 	}).(*recruiterService)
@@ -504,6 +505,36 @@ func TestRecruiterSearchMonthlyCap(t *testing.T) {
 	require.Nil(t, apiErr)
 	require.Equal(t, 1, h.finder.calls)
 	assert.Equal(t, 2, h.finder.got[0].MaxCredits, "the finder may spend what is left")
+}
+
+func TestRecruiterSearchCapPerKey(t *testing.T) {
+	h := newRecruiterHarness(nil)
+	h.svc.KeyCount = func(p string) int {
+		assert.Equal(t, "hunter", p)
+		return 2
+	}
+	h.pool.lookups["other.tn|hunter"] = memLookup{credits: 50, at: h.now.Add(-time.Hour)}
+	_, apiErr := h.svc.Search(context.Background(), uid, searchReq(1, "python"))
+	require.Nil(t, apiErr)
+	require.Equal(t, 1, h.finder.calls, "two keys: twice the cap")
+	assert.Equal(t, 50, h.finder.got[0].MaxCredits)
+}
+
+func TestRecruiterSearchReportsCreditsPerKey(t *testing.T) {
+	h := newRecruiterHarness(nil)
+	h.finder.keyCredits = map[string]int{"key-a": 1}
+	got := map[string]int64{}
+	h.svc.Credits = func(p string, n int64, key string) { got[p+"|"+key] += n }
+	_, apiErr := h.svc.Search(context.Background(), uid, searchReq(1, "python"))
+	require.Nil(t, apiErr)
+	assert.Equal(t, map[string]int64{"hunter|key-a": 1}, got, "reported with the key charged")
+
+	h = newRecruiterHarness(nil)
+	got = map[string]int64{}
+	h.svc.Credits = func(p string, n int64, key string) { got[p+"|"+key] += n }
+	_, apiErr = h.svc.Search(context.Background(), uid, searchReq(1, "python"))
+	require.Nil(t, apiErr)
+	assert.Equal(t, map[string]int64{"hunter|": 1}, got, "no key told: the provider total only")
 }
 
 func TestRecruiterSearchFinderErrorIsSkipped(t *testing.T) {
