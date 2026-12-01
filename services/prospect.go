@@ -310,7 +310,13 @@ func (s *recruiterService) companyPeople(ctx context.Context, c *candidate, skip
 		if res.Credits > 0 {
 			budgets[name] = max(budgets[name]-res.Credits, 0)
 			if s.Credits != nil {
-				s.Credits(name, int64(res.Credits))
+				// Per key that was charged; a finder that tells no key moves the provider total only.
+				if len(res.KeyCredits) == 0 {
+					s.Credits(name, int64(res.Credits), "")
+				}
+				for key, n := range res.KeyCredits {
+					s.Credits(name, int64(n), key)
+				}
 			}
 			if cerr := s.Pool.SaveCredits(wctx, name, res.Credits); cerr != nil {
 				utils.Logger.Logger.Warnw("provider credits not logged", "provider", name, "error", cerr)
@@ -392,6 +398,9 @@ func (s *recruiterService) finderOrder(ctx context.Context, now time.Time) ([]co
 			free = append(free, f)
 			budgets[name] = math.MaxInt32
 			continue
+		}
+		if s.KeyCount != nil {
+			limit *= max(s.KeyCount(name), 1)
 		}
 		used, err := s.Pool.CreditsSince(ctx, name, month)
 		if err != nil {

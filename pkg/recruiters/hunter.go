@@ -83,17 +83,20 @@ func (h *Hunter) Find(ctx context.Context, q core.ContactQuery) (*core.ContactLo
 	for k, v := range target {
 		params[k] = v
 	}
-	data, credits, err := h.domainSearch(ctx, params)
+	data, credits, key, err := h.domainSearch(ctx, params)
 	if err != nil || data == nil {
-		return &core.ContactLookup{Credits: credits}, err
+		out := &core.ContactLookup{}
+		out.Spend(key, credits)
+		return out, err
 	}
-	out := &core.ContactLookup{Credits: credits, Domain: strings.ToLower(data.Domain), Company: data.Organization}
+	out := &core.ContactLookup{Domain: strings.ToLower(data.Domain), Company: data.Organization}
+	out.Spend(key, credits)
 	if q.Domain != "" {
 		out.Domain = q.Domain // a domain given wins over Hunter's guess
 	}
 	if len(data.Emails) == 0 && out.Domain != "" && q.MaxCredits > credits {
-		wider, more, err := h.domainSearch(ctx, url.Values{"domain": {out.Domain}, "limit": {"10"}})
-		out.Credits += more
+		wider, more, key, err := h.domainSearch(ctx, url.Values{"domain": {out.Domain}, "limit": {"10"}})
+		out.Spend(key, more)
 		if err != nil {
 			return out, err
 		}
@@ -115,9 +118,10 @@ func (h *Hunter) Find(ctx context.Context, q core.ContactQuery) (*core.ContactLo
 }
 
 // domainSearch is one Domain Search call. A company Hunter does not know (400, 404) is nil data, not an error. The
-// credits are Hunter's X-Credits-Used header when sent, else 1 when the search returned someone.
-func (h *Hunter) domainSearch(ctx context.Context, params url.Values) (*hunterDomainData, int, error) {
-	resp, err := h.cfg.send("hunter", h.keys(), func(key string) (*http.Request, error) {
+// credits are Hunter's X-Credits-Used header when sent, else 1 when the search returned someone; key is the one
+// charged.
+func (h *Hunter) domainSearch(ctx context.Context, params url.Values) (*hunterDomainData, int, string, error) {
+	resp, key, err := h.cfg.send("hunter", h.keys(), func(key string) (*http.Request, error) {
 		req, err := http.NewRequestWithContext(ctx, http.MethodGet, h.base()+"/v2/domain-search?"+params.Encode(), nil)
 		if err == nil {
 			req.Header.Set("X-API-KEY", key)
@@ -125,25 +129,25 @@ func (h *Hunter) domainSearch(ctx context.Context, params url.Values) (*hunterDo
 		return req, err
 	})
 	if err != nil {
-		return nil, 0, fmt.Errorf("%w: hunter unreachable", core.ErrPeerUnavailable)
+		return nil, 0, "", fmt.Errorf("%w: hunter unreachable", core.ErrPeerUnavailable)
 	}
 	defer resp.Body.Close()
 	switch {
 	case resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden:
-		return nil, 0, fmt.Errorf("%w: hunter key rejected", core.ErrPeerUnavailable)
+		return nil, 0, "", fmt.Errorf("%w: hunter key rejected", core.ErrPeerUnavailable)
 	case resp.StatusCode == http.StatusTooManyRequests:
-		return nil, 0, fmt.Errorf("%w: hunter rate limit", core.ErrPeerUnavailable)
+		return nil, 0, "", fmt.Errorf("%w: hunter rate limit", core.ErrPeerUnavailable)
 	case resp.StatusCode == http.StatusBadRequest || resp.StatusCode == http.StatusNotFound:
 		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 1<<20))
-		return nil, 0, nil
+		return nil, 0, "", nil
 	case resp.StatusCode != http.StatusOK:
-		return nil, 0, fmt.Errorf("%w: hunter status %d", core.ErrPeerUnavailable, resp.StatusCode)
+		return nil, 0, "", fmt.Errorf("%w: hunter status %d", core.ErrPeerUnavailable, resp.StatusCode)
 	}
 	var out struct {
 		Data hunterDomainData `json:"data"`
 	}
 	if err := json.NewDecoder(io.LimitReader(resp.Body, 4<<20)).Decode(&out); err != nil {
-		return nil, 0, fmt.Errorf("%w: hunter reply unreadable", core.ErrPeerUnavailable)
+		return nil, 0, "", fmt.Errorf("%w: hunter reply unreadable", core.ErrPeerUnavailable)
 	}
 	credits := 0
 	if len(out.Data.Emails) > 0 {
@@ -152,7 +156,7 @@ func (h *Hunter) domainSearch(ctx context.Context, params url.Values) (*hunterDo
 	if n, err := strconv.Atoi(resp.Header.Get("X-Credits-Used")); err == nil && n >= 0 {
 		credits = n
 	}
-	return &out.Data, credits, nil
+	return &out.Data, credits, key, nil
 }
 
 // Discover asks Hunter's Discover API (free) for companies whose keywords match any of the terms, headquartered in
@@ -173,7 +177,7 @@ func (h *Hunter) Discover(ctx context.Context, q core.CompanyQuery) ([]core.Comp
 		body["headquarters_location"] = map[string]any{"include": []map[string]string{loc}}
 	}
 	b, _ := json.Marshal(body)
-	resp, err := h.cfg.send("hunter", h.keys(), func(key string) (*http.Request, error) {
+	resp, _, err := h.cfg.send("hunter", h.keys(), func(key string) (*http.Request, error) {
 		req, err := http.NewRequestWithContext(ctx, http.MethodPost, h.base()+"/v2/discover", bytes.NewReader(b))
 		if err == nil {
 			req.Header.Set("Content-Type", "application/json")

@@ -47,7 +47,7 @@ func TestHunterDomainSearch(t *testing.T) {
 
 	got, err := h.Find(context.Background(), core.ContactQuery{Domain: "x.tn", MaxCredits: 5})
 	require.NoError(t, err)
-	assert.Equal(t, &core.ContactLookup{Credits: 1, Domain: "x.tn", Contacts: []core.Contact{{
+	assert.Equal(t, &core.ContactLookup{Credits: 1, KeyCredits: map[string]int{"key": 1}, Domain: "x.tn", Contacts: []core.Contact{{
 		Email: "sarra@x.tn", FirstName: "Sarra", LastName: "Gharbi", Title: "HR Manager", Department: "hr",
 		LinkedInURL: "https://www.linkedin.com/in/sarra", Confidence: 91, Verification: "valid",
 	}}}, got)

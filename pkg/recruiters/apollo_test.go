@@ -50,6 +50,7 @@ func TestApolloSearchAndReveal(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, 2, reveals, "at most 2 reveals per company, recruiters first")
 	assert.Equal(t, 2, got.Credits)
+	assert.Equal(t, map[string]int{"key": 2}, got.KeyCredits, "credits charged to the key that served")
 	assert.Equal(t, []core.Contact{{Email: "sarra@acme.tn", FirstName: "Sarra", LastName: "Gharbi", Title: "Talent Acquisition",
 		Department: "hr", LinkedInURL: "https://www.linkedin.com/in/sarra", Confidence: 90, Verification: "valid"}}, got.Contacts,
 		"a locked address is dropped")
@@ -63,6 +64,10 @@ func TestApolloSearchAndReveal(t *testing.T) {
 	got, err = a.Find(context.Background(), core.ContactQuery{Company: "Acme", MaxCredits: 5})
 	require.NoError(t, err)
 	assert.Empty(t, got.Contacts, "apollo needs a domain")
+
+	got, err = NewApollo(Config{ApolloAPIKey: "wrong,key", ApolloURL: srv.URL}).Find(context.Background(), core.ContactQuery{Domain: "acme.tn", MaxCredits: 50})
+	require.NoError(t, err)
+	assert.Equal(t, map[string]int{"key": 2}, got.KeyCredits, "a refused key is not charged, the one that served is")
 
 	_, err = NewApollo(Config{ApolloAPIKey: "wrong", ApolloURL: srv.URL}).Find(context.Background(), core.ContactQuery{Domain: "acme.tn", MaxCredits: 5})
 	assert.ErrorIs(t, err, core.ErrPeerUnavailable)

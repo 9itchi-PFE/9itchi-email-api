@@ -75,7 +75,7 @@ func (a *Apollo) Find(ctx context.Context, q core.ContactQuery) (*core.ContactLo
 	var found struct {
 		People []apolloPerson `json:"people"`
 	}
-	if err := a.post(ctx, "/api/v1/mixed_people/api_search", params, &found); err != nil {
+	if _, err := a.post(ctx, "/api/v1/mixed_people/api_search", params, &found); err != nil {
 		return &core.ContactLookup{}, err
 	}
 	people := make([]apolloPerson, 0, len(found.People))
@@ -93,15 +93,15 @@ func (a *Apollo) Find(ctx context.Context, q core.ContactQuery) (*core.ContactLo
 		var match struct {
 			Person apolloPerson `json:"person"`
 		}
-		err := a.post(ctx, "/api/v1/people/match", url.Values{"id": {p.ID}, "reveal_personal_emails": {"false"}}, &match)
+		key, err := a.post(ctx, "/api/v1/people/match", url.Values{"id": {p.ID}, "reveal_personal_emails": {"false"}}, &match)
 		if err != nil {
 			var charged *apolloCharged
 			if errors.As(err, &charged) {
-				out.Credits++ // Apollo may have charged (5xx): keep the credit counted
+				out.Spend(key, 1) // Apollo may have charged (5xx): keep the credit counted
 			}
 			return out, err
 		}
-		out.Credits++
+		out.Spend(key, 1)
 		email := strings.ToLower(strings.TrimSpace(match.Person.Email))
 		local, host, ok := strings.Cut(email, "@")
 		if !ok || strings.HasPrefix(local, "email_not_unlocked") || freeMail[host] {
@@ -127,8 +127,9 @@ func (e *apolloCharged) Error() string { return fmt.Sprintf("apollo status %d", 
 
 func (e *apolloCharged) Unwrap() error { return core.ErrPeerUnavailable }
 
-func (a *Apollo) post(ctx context.Context, path string, params url.Values, out any) error {
-	resp, err := a.cfg.send("apollo", a.keys(), func(key string) (*http.Request, error) {
+// post does one call and tells the key it went with (the one charged for a reveal).
+func (a *Apollo) post(ctx context.Context, path string, params url.Values, out any) (string, error) {
+	resp, key, err := a.cfg.send("apollo", a.keys(), func(key string) (*http.Request, error) {
 		req, err := http.NewRequestWithContext(ctx, http.MethodPost, a.base()+path+"?"+params.Encode(), nil)
 		if err == nil {
 			req.Header.Set("x-api-key", key)
@@ -138,22 +139,22 @@ func (a *Apollo) post(ctx context.Context, path string, params url.Values, out a
 		return req, err
 	})
 	if err != nil {
-		return fmt.Errorf("%w: apollo unreachable", core.ErrPeerUnavailable)
+		return key, fmt.Errorf("%w: apollo unreachable", core.ErrPeerUnavailable)
 	}
 	defer resp.Body.Close()
 	switch {
 	case resp.StatusCode == http.StatusOK:
 	case resp.StatusCode >= 500:
 		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 1<<20))
-		return &apolloCharged{status: resp.StatusCode}
+		return key, &apolloCharged{status: resp.StatusCode}
 	default: // 401/403 key or plan, 402 out of credits, 422, 429: nothing charged
 		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 1<<20))
-		return fmt.Errorf("%w: apollo status %d", core.ErrPeerUnavailable, resp.StatusCode)
+		return key, fmt.Errorf("%w: apollo status %d", core.ErrPeerUnavailable, resp.StatusCode)
 	}
 	if err := json.NewDecoder(io.LimitReader(resp.Body, 4<<20)).Decode(out); err != nil {
-		return fmt.Errorf("%w: apollo reply unreadable", core.ErrPeerUnavailable)
+		return key, fmt.Errorf("%w: apollo reply unreadable", core.ErrPeerUnavailable)
 	}
-	return nil
+	return key, nil
 }
 
 // apolloTitleRank puts recruiters before founders and technical leads.

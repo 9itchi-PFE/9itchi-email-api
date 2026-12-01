@@ -256,12 +256,26 @@ type Contact struct {
 }
 
 // ContactLookup is what one finder returned: the people, the credits it spent and, when asked by name, the
-// domain and name of the company it resolved.
+// domain and name of the company it resolved. KeyCredits splits Credits per API key that was charged (empty for a
+// finder without keys); the keys are never logged.
 type ContactLookup struct {
-	Contacts []Contact
-	Credits  int
-	Domain   string
-	Company  string
+	Contacts   []Contact
+	Credits    int
+	KeyCredits map[string]int
+	Domain     string
+	Company    string
+}
+
+// Spend counts n credits charged to key.
+func (l *ContactLookup) Spend(key string, n int) {
+	if n <= 0 {
+		return
+	}
+	if l.KeyCredits == nil {
+		l.KeyCredits = map[string]int{}
+	}
+	l.Credits += n
+	l.KeyCredits[key] += n
 }
 
 // ContactFinder is one source of company contacts, chosen by name in pkg/recruiters (env RECRUITER_CHAIN).

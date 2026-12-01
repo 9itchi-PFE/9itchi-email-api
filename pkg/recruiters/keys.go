@@ -89,8 +89,9 @@ func refused(status int) bool {
 }
 
 // send does one provider call with its keys: build makes the request for a key; a refused answer rests that key
-// and the next is tried. The last answer (or error) is returned; with no key, build gets "".
-func (c Config) send(provider string, keys []string, build func(key string) (*http.Request, error)) (*http.Response, error) {
+// and the next is tried. The last answer (or error) is returned with the key that got it (the one its credits go
+// to); with no key, build gets "".
+func (c Config) send(provider string, keys []string, build func(key string) (*http.Request, error)) (*http.Response, string, error) {
 	if len(keys) == 0 {
 		keys = []string{""}
 	}
@@ -99,18 +100,22 @@ func (c Config) send(provider string, keys []string, build func(key string) (*ht
 	for i, k := range order {
 		req, err := build(k)
 		if err != nil {
-			return nil, err
+			return nil, k, err
 		}
 		resp, err := c.client().Do(req)
 		if err != nil || !refused(resp.StatusCode) || i == len(order)-1 {
-			return resp, err
+			return resp, k, err
 		}
 		ring.rest(k, time.Now().Add(keyRest))
 		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 1<<20))
 		resp.Body.Close()
 	}
-	return nil, nil // unreachable: order is never empty
+	return nil, "", nil // unreachable: order is never empty
 }
 
-// KeyCount is how many keys a provider has in the env value (each key brings its own monthly cap).
-func KeyCount(env string) int { return len(splitKeys(env)) }
+// KeyCount is how many keys a provider has now: the admin's when set, else the env ones (each key brings its own
+// monthly cap).
+func (c Config) KeyCount(provider string) int {
+	env := map[string]string{"hunter": c.HunterAPIKey, "apollo": c.ApolloAPIKey, "quickenrich": c.QuickEnrichAPIKey}[provider]
+	return len(c.keys(provider, env))
+}

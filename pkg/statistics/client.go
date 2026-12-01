@@ -4,6 +4,8 @@ package statistics
 
 import (
 	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -36,27 +38,48 @@ func New(baseURL, apiKey string) *Client {
 // Enabled tells whether the tracker is reachable by configuration.
 func (c *Client) Enabled() bool { return c != nil && c.BaseURL != "" }
 
-// Report adds a consumption to the provider's monthly total. It never blocks the caller nor fails it.
-func (c *Client) Report(provider string, amount int64) {
+// Fingerprint names a key without revealing it: the first 16 lowercase hex chars of its sha256.
+func Fingerprint(key string) string {
+	sum := sha256.Sum256([]byte(key))
+	return hex.EncodeToString(sum[:])[:16]
+}
+
+// Hint is what an admin may see of a key: its last 4 chars when it is long enough (12+), else nothing.
+func Hint(key string) string {
+	if len(key) >= 12 {
+		return "••••" + key[len(key)-4:]
+	}
+	return "••••"
+}
+
+// Report adds a consumption to the provider's monthly total and, when key is set, to that key's (sent as its
+// fingerprint and hint, never the key). It never blocks the caller nor fails it.
+func (c *Client) Report(provider string, amount int64, key string) {
 	if !c.Enabled() || amount <= 0 {
 		return
 	}
-	go func() {
-		body, _ := json.Marshal(map[string]int64{"amount": amount})
-		req, err := http.NewRequest(http.MethodPost, c.endpoint(provider, "usage"), bytes.NewReader(body))
-		if err != nil {
-			return
-		}
-		req.Header.Set("Content-Type", "application/json")
-		req.Header.Set("x-api-key", c.APIKey)
-		if resp, err := c.HTTP.Do(req); err == nil {
-			resp.Body.Close()
-		}
-	}()
+	go c.send(provider, amount, key)
 }
 
-// Token returns the token an admin set for the provider, "" when none (or the tracker is down). Cached for a
-// minute, including the absence of a token, so a down tracker never slows a request.
+func (c *Client) send(provider string, amount int64, key string) {
+	payload := map[string]any{"amount": amount}
+	if key != "" {
+		payload["key"], payload["hint"] = Fingerprint(key), Hint(key)
+	}
+	body, _ := json.Marshal(payload)
+	req, err := http.NewRequest(http.MethodPost, c.endpoint(provider, "usage"), bytes.NewReader(body))
+	if err != nil {
+		return
+	}
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("x-api-key", c.APIKey)
+	if resp, err := c.HTTP.Do(req); err == nil {
+		resp.Body.Close()
+	}
+}
+
+// Token returns the token an admin set for the provider ("" when none, or the tracker is down): the enabled admin
+// keys joined by ",". Cached for a minute, including the absence of a token, so a down tracker never slows a request.
 func (c *Client) Token(provider string) string {
 	if !c.Enabled() {
 		return ""
