@@ -775,3 +775,18 @@ func TestProspectBudgetSpentKeepsThePicks(t *testing.T) {
 	assert.NotContains(t, h.pool.lookups, "beta.tn|website", "a visit cut short is not: the site is read again next time")
 	assert.NotContains(t, h.pool.lookups, "beta.tn|hunter", "no finder asked once the budget is spent")
 }
+
+func TestFinderOrderTakesTurnsOnATie(t *testing.T) {
+	h := newRecruiterHarness(nil)
+	apollo := &testFinder{name: "apollo", ready: true, credits: 1}
+	h.svc.Finders = []core.ContactFinder{h.finder, apollo}
+	h.svc.Caps = map[string]int{"hunter": 50, "apollo": 50}
+	first := map[string]int{}
+	for range 4 {
+		order, _, err := h.svc.finderOrder(context.Background(), h.now)
+		require.NoError(t, err)
+		require.Len(t, order, 2)
+		first[order[0].Name()]++
+	}
+	assert.Equal(t, map[string]int{"hunter": 2, "apollo": 2}, first, "equal use: Hunter and Apollo take turns")
+}
