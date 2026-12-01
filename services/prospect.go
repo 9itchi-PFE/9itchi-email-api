@@ -216,6 +216,11 @@ func (s *recruiterService) prospect(ctx context.Context, userID string, q prospe
 			break
 		}
 		people, pooled, err := s.companyPeople(ctx, c, skip)
+		if err != nil && ctx.Err() != nil {
+			// The budget ran out during this visit: the people already picked are the answer.
+			utils.Logger.Logger.Warnw("recruiter search budget spent", "picked", len(picks), "error", err)
+			break
+		}
 		if err != nil {
 			return nil, stats, err
 		}
@@ -298,12 +303,16 @@ func (s *recruiterService) companyPeople(ctx context.Context, c *candidate, skip
 		if res == nil {
 			res = &core.ContactLookup{}
 		}
+		// What the finder answered is kept even when the search's budget ran out meanwhile (credits may be spent);
+		// a lookup cut short is not recorded, so the domain is asked again next time.
+		cut := ctx.Err() != nil
+		wctx := context.WithoutCancel(ctx)
 		if res.Credits > 0 {
 			budgets[name] = max(budgets[name]-res.Credits, 0)
 			if s.Credits != nil {
 				s.Credits(name, int64(res.Credits))
 			}
-			if cerr := s.Pool.SaveCredits(ctx, name, res.Credits); cerr != nil {
+			if cerr := s.Pool.SaveCredits(wctx, name, res.Credits); cerr != nil {
 				utils.Logger.Logger.Warnw("provider credits not logged", "provider", name, "error", cerr)
 			}
 		}
@@ -323,7 +332,7 @@ func (s *recruiterService) companyPeople(ctx context.Context, c *candidate, skip
 			if skip[d] {
 				return nil, false, nil
 			}
-			saved, _, serr := s.savePoolCompany(ctx, db.Company{
+			saved, _, serr := s.savePoolCompany(wctx, db.Company{
 				Domain: d, Name: cmp.Or(c.company.Name, res.Company), Description: c.company.Description,
 				City: c.company.City, Country: c.company.Country, Source: cmp.Or(c.company.Source, name),
 			})
@@ -334,8 +343,8 @@ func (s *recruiterService) companyPeople(ctx context.Context, c *candidate, skip
 			queue = append(queue, waiting...)
 			waiting = nil
 		}
-		if domain != "" && (err == nil || res.Credits > 0) {
-			if lerr := s.Pool.SaveLookup(ctx, domain, name, len(res.Contacts), res.Credits); lerr != nil {
+		if domain != "" && ((err == nil && !cut) || res.Credits > 0) {
+			if lerr := s.Pool.SaveLookup(wctx, domain, name, len(res.Contacts), res.Credits); lerr != nil {
 				return nil, false, lerr
 			}
 		}
@@ -346,7 +355,7 @@ func (s *recruiterService) companyPeople(ctx context.Context, c *candidate, skip
 		utils.Logger.Logger.Infow("contact finder", "provider", name, "people", len(res.Contacts), "credits", res.Credits)
 		var people []db.Contact
 		for _, ct := range res.Contacts {
-			row, err := s.savePoolContact(ctx, c.company.ID, name, ct)
+			row, err := s.savePoolContact(wctx, c.company.ID, name, ct)
 			if err != nil {
 				return nil, false, err
 			}

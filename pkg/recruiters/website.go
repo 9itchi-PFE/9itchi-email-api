@@ -13,6 +13,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -23,6 +24,8 @@ const (
 	websiteMaxPages  = 6
 	websitePageBytes = 512 << 10
 	websitePageTime  = 5 * time.Second
+	// websiteSiteTime is the budget of one site: robots.txt, then its pages read at the same time.
+	websiteSiteTime  = 12 * time.Second
 	websiteMaxHops   = 3
 	websiteUserAgent = "Mozilla/5.0 (compatible; 9itchiBot/1.0)"
 )
@@ -78,6 +81,11 @@ func (w *Website) Find(ctx context.Context, q core.ContactQuery) (*core.ContactL
 	if !hostRe.MatchString(domain) || len(domain) > 253 {
 		return &core.ContactLookup{Domain: domain}, nil
 	}
+	// The caller's ctx is the search's budget: a visit it cuts short is an error (not a site with nobody), while a
+	// site slower than its own budget gives what was read.
+	search := ctx
+	ctx, cancel := context.WithTimeout(ctx, websiteSiteTime)
+	defer cancel()
 	if err := w.checkHost(ctx, domain); err != nil {
 		return nil, fmt.Errorf("%w: website host: %v", core.ErrPeerUnavailable, err)
 	}
@@ -89,27 +97,34 @@ func (w *Website) Find(ctx context.Context, q core.ContactQuery) (*core.ContactL
 	if status == http.StatusOK {
 		disallow = robotsDisallow(robots)
 	}
-	var emails []string
-	pages, failed := 0, 0
+	var paths []string
 	for _, path := range websitePaths {
-		if pages >= websiteMaxPages {
-			break
-		}
-		if disallowed(path, disallow) {
-			continue
-		}
-		pages++
-		status, body, err := w.fetch(ctx, domain, path)
-		if err != nil {
-			failed++
-			continue
-		}
-		if status == http.StatusOK {
-			emails = append(emails, pageEmails(body, domain)...)
+		if len(paths) < websiteMaxPages && !disallowed(path, disallow) {
+			paths = append(paths, path)
 		}
 	}
-	if pages > 0 && failed == pages {
+	bodies := make([]string, len(paths))
+	failed := make([]bool, len(paths))
+	var wg sync.WaitGroup
+	for i, path := range paths {
+		wg.Go(func() {
+			status, body, err := w.fetch(ctx, domain, path)
+			failed[i] = err != nil
+			if err == nil && status == http.StatusOK {
+				bodies[i] = body
+			}
+		})
+	}
+	wg.Wait()
+	if err := search.Err(); err != nil {
+		return nil, fmt.Errorf("%w: website visit cut short: %v", core.ErrPeerUnavailable, err)
+	}
+	if len(paths) > 0 && !slices.Contains(failed, false) {
 		return nil, fmt.Errorf("%w: website unreachable", core.ErrPeerUnavailable)
+	}
+	var emails []string
+	for _, body := range bodies {
+		emails = append(emails, pageEmails(body, domain)...)
 	}
 	return &core.ContactLookup{Domain: domain, Contacts: websiteContacts(emails)}, nil
 }
