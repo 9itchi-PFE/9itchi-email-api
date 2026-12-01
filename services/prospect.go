@@ -378,7 +378,8 @@ func (s *recruiterService) companyPeople(ctx context.Context, c *candidate, skip
 
 // finderOrder is the order the finders are asked in, with what each may spend: the finders without a monthly cap
 // (free: the website) first in chain order, then the capped ones by the share of their cap used this UTC month,
-// least used first (equal shares keep chain order). A finder without its key or with its cap used is left out.
+// least used first; finders tied on the lowest share take turns (turn), so Hunter and Apollo are balanced company by
+// company. A finder without its key or with its cap used is left out.
 func (s *recruiterService) finderOrder(ctx context.Context, now time.Time) ([]core.ContactFinder, map[string]int, error) {
 	month := time.Date(now.UTC().Year(), now.UTC().Month(), 1, 0, 0, 0, 0, time.UTC)
 	type capped struct {
@@ -413,10 +414,25 @@ func (s *recruiterService) finderOrder(ctx context.Context, now time.Time) ([]co
 		budgets[name] = limit - used
 	}
 	slices.SortStableFunc(paid, func(a, b capped) int { return cmp.Compare(a.share, b.share) })
+	if tied := tiedLowest(paid, func(p capped) float64 { return p.share }); tied > 1 {
+		n := int(s.turn.Add(1) % uint64(tied))
+		slices.Reverse(paid[:n])
+		slices.Reverse(paid[n:tied])
+		slices.Reverse(paid[:tied])
+	}
 	for _, p := range paid {
 		free = append(free, p.f)
 	}
 	return free, budgets, nil
+}
+
+// tiedLowest is how many of the sorted items share the first (lowest) value.
+func tiedLowest[T any](sorted []T, value func(T) float64) int {
+	n := 0
+	for n < len(sorted) && value(sorted[n]) == value(sorted[0]) {
+		n++
+	}
+	return n
 }
 
 // savePoolCompany writes a company to the pool, keeping what it already knew and filling what it did not. created

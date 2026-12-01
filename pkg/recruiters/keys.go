@@ -72,14 +72,14 @@ func (r *keyRing) rest(key string, until time.Time) {
 	r.resting[key] = until
 }
 
-// keys are the provider's keys: the token an admin set (a comma separated list too), else the env keys.
+// keys are the provider's keys: the ones an admin set (a comma separated list too) and the env keys, pooled (each
+// once), so every key takes its turn.
 func (c Config) keys(provider, env string) []string {
+	admin := ""
 	if c.Token != nil {
-		if k := splitKeys(c.Token(provider)); len(k) > 0 {
-			return k
-		}
+		admin = c.Token(provider)
 	}
-	return splitKeys(env)
+	return splitKeys(admin + "," + env)
 }
 
 // refused tells a key the provider will not serve now (wrong key, plan, credits or rate).

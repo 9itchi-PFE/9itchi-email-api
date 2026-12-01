@@ -11,6 +11,7 @@ import (
 	"net/url"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"9itchi-email-api/core"
@@ -72,13 +73,16 @@ type RecruiterDeps struct {
 
 type recruiterService struct {
 	RecruiterDeps
+	// turn rotates the capped finders that share the lowest use, so a tie does not always go to the first of the
+	// chain (Hunter and Apollo take turns company by company).
+	turn atomic.Uint64
 }
 
 func NewRecruiterService(d RecruiterDeps) RecruiterService {
 	if d.Now == nil {
 		d.Now = time.Now
 	}
-	return &recruiterService{d}
+	return &recruiterService{RecruiterDeps: d}
 }
 
 // tunisDay is the start of the current day in Tunis and the start of the next one.

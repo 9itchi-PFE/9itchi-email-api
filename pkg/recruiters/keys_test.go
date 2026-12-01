@@ -15,7 +15,8 @@ func TestSplitKeys(t *testing.T) {
 	assert.Empty(t, splitKeys(""))
 	assert.Equal(t, 2, Config{HunterAPIKey: "a,b"}.KeyCount("hunter"))
 	admin := Config{HunterAPIKey: "a,b", Token: func(string) string { return "x,y,z" }}
-	assert.Equal(t, 3, admin.KeyCount("hunter"), "the admin keys win over the env ones")
+	assert.Equal(t, 5, admin.KeyCount("hunter"), "admin and env keys are pooled")
+	assert.Equal(t, 2, Config{HunterAPIKey: "a,b", Token: func(string) string { return "a" }}.KeyCount("hunter"), "a key in both counts once")
 	assert.Zero(t, Config{Token: func(string) string { return "" }}.KeyCount("apollo"), "no admin token, no env key")
 }
 

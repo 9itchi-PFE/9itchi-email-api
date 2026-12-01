@@ -30,14 +30,14 @@ func TestNewChainPicksTheSourcesByName(t *testing.T) {
 	assert.Error(t, err, "apollo company search is not a discoverer")
 }
 
-func TestTokenWinsOverTheEnvKey(t *testing.T) {
+func TestAdminAndEnvKeysArePooled(t *testing.T) {
 	h := NewHunter(Config{HunterAPIKey: "env", Token: func(p string) string {
 		if p == "hunter" {
 			return "admin"
 		}
 		return ""
 	}})
-	assert.Equal(t, []string{"admin"}, h.keys())
+	assert.Equal(t, []string{"admin", "env"}, h.keys())
 	a := NewApollo(Config{ApolloAPIKey: "env", Token: func(string) string { return "" }})
 	assert.Equal(t, []string{"env"}, a.keys(), "no admin token: the env key")
 	assert.True(t, NewHunter(Config{Token: func(string) string { return "admin" }}).Ready())
