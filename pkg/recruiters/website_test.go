@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"sync"
 	"testing"
+	"time"
 
 	"9itchi-email-api/core"
 
@@ -96,6 +97,31 @@ func TestWebsiteHonorsRobots(t *testing.T) {
 	require.NoError(t, err, "no robots.txt: everything allowed")
 	require.Len(t, got.Contacts, 1)
 }
+
+func TestWebsiteVisitCutBySearchIsAnError(t *testing.T) {
+	block := make(chan struct{})
+	defer close(block)
+	w, _ := siteHarness(t, map[string]string{"/": "rh@acme.tn"}, nil)
+	slow := w.client.Transport
+	w.client.Transport = roundTrip(func(r *http.Request) (*http.Response, error) {
+		if r.URL.Path == "/careers" {
+			select { // a page that never answers
+			case <-r.Context().Done():
+				return nil, r.Context().Err()
+			case <-block:
+			}
+		}
+		return slow.RoundTrip(r)
+	})
+	ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
+	defer cancel()
+	_, err := w.Find(ctx, core.ContactQuery{Domain: "acme.tn"})
+	assert.ErrorIs(t, err, core.ErrPeerUnavailable, "pages read before the search's budget ran out are not a whole visit")
+}
+
+type roundTrip func(*http.Request) (*http.Response, error)
+
+func (f roundTrip) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
 
 func TestWebsiteStaysOnTheSite(t *testing.T) {
 	w, seen := siteHarness(t, map[string]string{"/": "https://evil.example/steal", "/careers": "/jobs", "/jobs": "rh@acme.tn"},

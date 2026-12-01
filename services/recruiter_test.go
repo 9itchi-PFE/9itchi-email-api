@@ -685,3 +685,62 @@ func TestCityOfGoal(t *testing.T) {
 	assert.True(t, sameCity("Sidi Bouzid", "sidi bouzid"))
 	assert.False(t, sameCity("", "tunis"))
 }
+
+// ctxPool fails its calls once their context is done, like Postgres does.
+type ctxPool struct{ *memPool }
+
+func (p ctxPool) LookupSince(ctx context.Context, domain, provider string, since time.Time) (bool, error) {
+	if err := ctx.Err(); err != nil {
+		return false, err
+	}
+	return p.memPool.LookupSince(ctx, domain, provider, since)
+}
+
+func (p ctxPool) SaveLookup(ctx context.Context, domain, provider string, count, credits int) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	return p.memPool.SaveLookup(ctx, domain, provider, count, credits)
+}
+
+func (p ctxPool) SaveContact(ctx context.Context, c *db.Contact) (*db.Contact, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	return p.memPool.SaveContact(ctx, c)
+}
+
+// slowSite reads nothing at acme.tn and, at any other domain, outlasts the search's budget then answers nobody
+// without an error (a site whose pages timed out).
+type slowSite struct{ calls int }
+
+func (s *slowSite) Name() string { return "website" }
+
+func (s *slowSite) Ready() bool { return true }
+
+func (s *slowSite) Find(ctx context.Context, q core.ContactQuery) (*core.ContactLookup, error) {
+	s.calls++
+	if q.Domain != "acme.tn" {
+		<-ctx.Done()
+	}
+	return &core.ContactLookup{Domain: q.Domain}, nil
+}
+
+func TestProspectBudgetSpentKeepsThePicks(t *testing.T) {
+	h := newRecruiterHarness(nil)
+	h.svc.Pool = ctxPool{h.pool}
+	site := &slowSite{}
+	h.svc.Finders = []core.ContactFinder{site, h.finder}
+	h.disc.out = []core.Company{{Domain: "beta.tn", Name: "Beta", Description: "Beta fait du Python.", Country: "TN"}}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
+	defer cancel()
+	picks, _, err := h.svc.prospect(ctx, uid, prospectQuery{Keywords: []string{"python"}, Country: "TN", Contacts: 3})
+	require.NoError(t, err, "the budget running out is not a failure")
+	require.Len(t, picks, 2, "Acme's two people found before the budget ran out")
+	assert.Equal(t, "acme.tn", picks[0].cand.company.Domain)
+	assert.Equal(t, 2, site.calls)
+	assert.Contains(t, h.pool.lookups, "acme.tn|website", "a whole visit is recorded")
+	assert.NotContains(t, h.pool.lookups, "beta.tn|website", "a visit cut short is not: the site is read again next time")
+	assert.NotContains(t, h.pool.lookups, "beta.tn|hunter", "no finder asked once the budget is spent")
+}
