@@ -790,3 +790,20 @@ func TestFinderOrderTakesTurnsOnATie(t *testing.T) {
 	}
 	assert.Equal(t, map[string]int{"hunter": 2, "apollo": 2}, first, "equal use: Hunter and Apollo take turns")
 }
+
+func TestFinderOrderRotatesThreeProviders(t *testing.T) {
+	h := newRecruiterHarness(nil)
+	apollo := &testFinder{name: "apollo", ready: true, credits: 1}
+	quick := &testFinder{name: "quickenrich", ready: true, credits: 1}
+	h.svc.Finders = []core.ContactFinder{h.finder, apollo, quick}
+	h.svc.Caps = map[string]int{"hunter": 50, "apollo": 50, "quickenrich": 50}
+	var firsts, seconds []string
+	for range 6 {
+		order, _, err := h.svc.finderOrder(context.Background(), h.now)
+		require.NoError(t, err)
+		require.Len(t, order, 3)
+		firsts, seconds = append(firsts, order[0].Name()), append(seconds, order[1].Name())
+	}
+	assert.ElementsMatch(t, []string{"hunter", "hunter", "apollo", "apollo", "quickenrich", "quickenrich"}, firsts, "equal use: each takes the first turn")
+	assert.ElementsMatch(t, []string{"hunter", "hunter", "apollo", "apollo", "quickenrich", "quickenrich"}, seconds, "and the fallback order rotates too")
+}
