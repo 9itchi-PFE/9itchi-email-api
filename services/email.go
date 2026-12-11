@@ -68,9 +68,8 @@ type EmailService interface {
 type EmailDeps struct {
 	Repo       repositories.EmailRepository
 	Gmail      GmailService
-	// Mailer sends from Gmail, Outlook from Outlook (nil: Outlook not wired, its sends fail 503).
-	Mailer     core.Mailer
-	Outlook    core.Mailer
+	Mailer     core.Mailer // sends from Gmail
+	Outlook    core.Mailer // sends from Outlook (nil: not wired, its sends fail 503)
 	Drafter    core.Drafter
 	Jobs       core.JobSource
 	Resumes    core.ResumeSource
