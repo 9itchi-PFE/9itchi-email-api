@@ -186,10 +186,19 @@ func (m *memEmails) UpdateScheduled(_ context.Context, userID, id string, edit d
 type fakeGmail struct {
 	GmailService
 	err *models.ApiError
+	// provider of the mailbox ("" = Gmail)
+	provider string
 }
 
 func (f fakeGmail) Credentials(context.Context, string) (string, string, *models.ApiError) {
 	return "tok", "me@gmail.com", f.err
+}
+
+func (f fakeGmail) Account(context.Context, string) (*MailAccount, *models.ApiError) {
+	if f.err != nil {
+		return nil, f.err
+	}
+	return &MailAccount{AccessToken: "tok", Address: "me@gmail.com", Provider: providerOf(f.provider)}, nil
 }
 
 type fakeMailer struct {
@@ -473,6 +482,31 @@ func TestSendEmail(t *testing.T) {
 	assert.Contains(t, m.HTML, "&lt;b&gt;<br>Bonjour")
 	assert.Contains(t, m.HTML, "http://tracker/t/track-1")
 	assert.Equal(t, db.EmailSent, h.repo.rows[e.ID].Status)
+}
+
+// A student who connected Outlook sends through the Outlook mailer, never Gmail.
+func TestSendEmailFromOutlook(t *testing.T) {
+	h := newHarness(nil, unlimited)
+	outlook := &fakeMailer{}
+	h.svc = NewEmailService(EmailDeps{
+		Repo: h.repo, Gmail: fakeGmail{provider: core.ProviderMicrosoft}, Mailer: h.mailer, Outlook: outlook, Drafter: h.draft,
+		Jobs: fakeJobs{}, Resumes: fakeResumes{pdf: []byte("%PDF")}, Tracker: fakeTracker{}, Scheduler: h.sched,
+		Quotas: unlimited, Events: h.events, Drafts: &memDrafts{}, Config: testCfg,
+		Now: func() time.Time { return time.Date(2026, 5, 10, 12, 0, 0, 0, time.UTC) },
+	})
+	e, apiErr := h.svc.SendEmail(context.Background(), uid, sendReq())
+	require.Nil(t, apiErr)
+	assert.Equal(t, db.EmailSent, e.Status)
+	assert.Len(t, outlook.sent, 1)
+	assert.Empty(t, h.mailer.sent)
+
+	outlook.err = core.ErrMailTooLarge
+	req := sendReq()
+	req.JobID = ""
+	_, apiErr = h.svc.SendEmail(context.Background(), uid, req)
+	require.NotNil(t, apiErr)
+	assert.Equal(t, 422, apiErr.Code)
+	assert.Contains(t, apiErr.Error.Error(), "Outlook")
 }
 
 // A tracking id that cannot be stored here still sends the pixel: the tracker counts the opens on its own.

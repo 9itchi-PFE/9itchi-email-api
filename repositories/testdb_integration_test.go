@@ -31,8 +31,9 @@ func TestMain(m *testing.M) {
 
 	dataDir, _ := os.MkdirTemp("", "itchi-pg-data-")
 	runDir, _ := os.MkdirTemp("", "itchi-pg-run-")
+	// 16.16.0, not embeddedpostgres.V16 (16.9.0): Maven no longer serves the 16.9.0 binaries.
 	cfg := embeddedpostgres.DefaultConfig().
-		Version(embeddedpostgres.V16).Port(uint32(port)).DataPath(dataDir).RuntimePath(runDir)
+		Version("16.16.0").Port(uint32(port)).DataPath(dataDir).RuntimePath(runDir)
 	if bin := os.Getenv("PG_BINARIES"); bin != "" { // use local PostgreSQL 16 binaries instead of downloading them
 		cfg = cfg.BinariesPath(bin)
 	}

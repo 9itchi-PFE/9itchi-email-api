@@ -31,7 +31,13 @@ type AppConfig struct {
 	GoogleClientID     string
 	GoogleClientSecret string
 	GoogleRedirectURL  string
-	// ClientURL is where the browser lands after the Gmail callback.
+	// Outlook OAuth2 (Microsoft Entra app, the one of "Sign in with Microsoft"). MicrosoftRedirectURL must be
+	// registered as a Web redirect URI of the app; MicrosoftTenant is "common" (work, school and personal accounts).
+	MicrosoftClientID     string
+	MicrosoftClientSecret string
+	MicrosoftRedirectURL  string
+	MicrosoftTenant       string
+	// ClientURL is where the browser lands after the Gmail and Outlook callbacks.
 	ClientURL string
 	// TrackerPublicURL is the public base URL of the tracking pixel (opened by the recipient's mail client).
 	TrackerPublicURL string
@@ -76,6 +82,10 @@ func LoadConfig() AppConfig {
 		GoogleClientID:         getStringWithDefault("GOOGLE_CLIENT_ID", ""),
 		GoogleClientSecret:     getStringWithDefault("GOOGLE_CLIENT_SECRET", ""),
 		GoogleRedirectURL:      getStringWithDefault("GMAIL_REDIRECT_URL", "http://localhost:8085/gmail/callback"),
+		MicrosoftClientID:      getStringWithDefault("MICROSOFT_CLIENT_ID", ""),
+		MicrosoftClientSecret:  getStringWithDefault("MICROSOFT_CLIENT_SECRET", ""),
+		MicrosoftRedirectURL:   getStringWithDefault("OUTLOOK_REDIRECT_URL", "http://localhost:8085/outlook/callback"),
+		MicrosoftTenant:        getStringWithDefault("MICROSOFT_TENANT", "common"),
 		ClientURL:              getStringWithDefault("CLIENT_URL", "http://localhost:3000"),
 		TrackerPublicURL:       getStringWithDefault("TRACKER_PUBLIC_URL", "http://localhost:8086"),
 		RecruiterChain:         getListWithDefault("RECRUITER_CHAIN", "website,hunter,apollo,quickenrich"),

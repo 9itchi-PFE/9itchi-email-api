@@ -11,17 +11,28 @@ var (
 	ErrPeerUnavailable = errors.New("peer service unavailable")
 	// ErrPeerNotFound means a peer service answered 404.
 	ErrPeerNotFound = errors.New("peer resource not found")
-	// ErrGmailAuth means Google refused the stored credentials (revoked or expired): the user must reconnect.
+	// ErrGmailAuth means the mail provider (Google, Microsoft) refused the stored credentials (revoked or expired):
+	// the user must reconnect.
 	ErrGmailAuth = errors.New("gmail authorization failed")
 	// ErrPeerUnprocessable means a peer service answered 422: it understood the request and cannot do it (an offer
 	// link it cannot read).
 	ErrPeerUnprocessable = errors.New("peer could not process the request")
-	// ErrMailTooLarge means the message, attachments included, is larger than Gmail accepts.
+	// ErrMailTooLarge means the message, attachments included, is larger than the provider accepts.
 	ErrMailTooLarge = errors.New("message larger than gmail allows")
 )
 
 // MaxMailBytes is the largest message Gmail accepts (25 MB), attachments included.
 const MaxMailBytes = 25 << 20
+
+// MaxOutlookRequestBytes is the largest request Microsoft Graph sendMail accepts (4 MB): the base64 MIME message,
+// so about 3 MB of message, attachments included.
+const MaxOutlookRequestBytes = 4 << 20
+
+// Mail providers a student can send from (gmail_connections.provider).
+const (
+	ProviderGoogle    = "google"
+	ProviderMicrosoft = "microsoft"
+)
 
 // Keys of the payments plan quotas read here.
 const (
@@ -48,7 +59,7 @@ const (
 	QuotaAppOutreach     = "app_outreach"
 )
 
-// GoogleToken is an OAuth2 token pair stored (encrypted) per user.
+// GoogleToken is an OAuth2 token pair stored (encrypted) per user, for Google and Microsoft alike.
 type GoogleToken struct {
 	AccessToken  string    `json:"access_token"`
 	RefreshToken string    `json:"refresh_token"`
@@ -72,7 +83,7 @@ type MailMessage struct {
 	Attachments []Attachment
 }
 
-// Mailer is the Google side: OAuth2 and the Gmail send API.
+// Mailer is one mail provider: OAuth2 and its send API (pkg/google for Gmail, pkg/microsoft for Outlook).
 type Mailer interface {
 	Configured() bool
 	AuthURL(state string) string

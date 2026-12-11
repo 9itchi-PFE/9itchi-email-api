@@ -14,9 +14,11 @@ type UserBuiltSendsResponse struct {
 	LastAt *time.Time `json:"last_at"`
 }
 
-// GmailStatusResponse is the Gmail connection state of the user.
+// GmailStatusResponse is the mailbox connection state of the user. Provider is "google" (Gmail) or "microsoft"
+// (Outlook) when connected.
 type GmailStatusResponse struct {
 	Connected bool    `json:"connected"`
+	Provider  string  `json:"provider,omitempty"`
 	Email     string  `json:"email,omitempty"`
 	Since     *string `json:"connected_at,omitempty"`
 }

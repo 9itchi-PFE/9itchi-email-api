@@ -26,6 +26,7 @@ func initializeRoutes(r *gin.Engine, services *services.Services) {
 	// public endpoints
 	{
 		r.GET("/gmail/callback", handlers.GmailCallback(services.Gmail))
+		r.GET("/outlook/callback", handlers.OutlookCallback(services.Gmail))
 	}
 
 	// user endpoints
