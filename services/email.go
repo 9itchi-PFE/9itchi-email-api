@@ -68,7 +68,9 @@ type EmailService interface {
 type EmailDeps struct {
 	Repo       repositories.EmailRepository
 	Gmail      GmailService
+	// Mailer sends from Gmail, Outlook from Outlook (nil: Outlook not wired, its sends fail 503).
 	Mailer     core.Mailer
+	Outlook    core.Mailer
 	Drafter    core.Drafter
 	Jobs       core.JobSource
 	Resumes    core.ResumeSource
@@ -516,9 +518,17 @@ func (s *emailService) deliver(ctx context.Context, id string, scheduled bool) (
 		return e, apiErr
 	}
 
-	accessToken, from, apiErr := s.Gmail.Credentials(ctx, e.UserID)
+	acct, apiErr := s.Gmail.Account(ctx, e.UserID)
 	if apiErr != nil {
 		return fail(apiErr, errors.New(apiErr.Error.Error()))
+	}
+	accessToken, from := acct.AccessToken, acct.Address
+	mailer, label, sizeErr := s.Mailer, "gmail", "the attachments are larger than Gmail allows (25 MB)"
+	if acct.Provider == core.ProviderMicrosoft {
+		mailer, label, sizeErr = s.Outlook, "outlook", "the attachments are larger than Outlook allows (3 MB)"
+	}
+	if mailer == nil {
+		return fail(apiError(http.StatusServiceUnavailable, label+" is not configured"), errors.New("no mailer for provider"))
 	}
 	pixel := ""
 	if trackingID, path, err := s.Tracker.Register(ctx, e.ID, e.UserID); err == nil && trackingID != "" {
@@ -553,14 +563,14 @@ func (s *emailService) deliver(ctx context.Context, id string, scheduled bool) (
 		}
 		msg.Attachments = append(msg.Attachments, *letter)
 	}
-	if err := s.Mailer.Send(ctx, accessToken, msg); err != nil {
+	if err := mailer.Send(ctx, accessToken, msg); err != nil {
 		if errors.Is(err, core.ErrGmailAuth) {
-			return fail(apiError(http.StatusConflict, "gmail access was revoked, reconnect gmail"), err)
+			return fail(apiError(http.StatusConflict, label+" access was revoked, reconnect "+label), err)
 		}
 		if errors.Is(err, core.ErrMailTooLarge) {
-			return fail(apiError(http.StatusUnprocessableEntity, "the attachments are larger than Gmail allows (25 MB)"), err)
+			return fail(apiError(http.StatusUnprocessableEntity, sizeErr), err)
 		}
-		return fail(apiError(http.StatusBadGateway, "gmail could not send the email"), err)
+		return fail(apiError(http.StatusBadGateway, label+" could not send the email"), err)
 	}
 	sentAt := s.Now().UTC()
 	if err := s.Repo.Finish(ctx, e.ID, db.EmailSent, &sentAt); err != nil {

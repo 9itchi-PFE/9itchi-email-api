@@ -7,6 +7,7 @@ import (
 	"9itchi-email-api/pkg/ai"
 	"9itchi-email-api/pkg/google"
 	"9itchi-email-api/pkg/job"
+	"9itchi-email-api/pkg/microsoft"
 	"9itchi-email-api/pkg/payments"
 	"9itchi-email-api/pkg/recruiters"
 	"9itchi-email-api/pkg/resume"
@@ -41,6 +42,7 @@ type Clients struct {
 	Schedule *schedule.Client
 	Payments *payments.Client
 	Google   *google.Client
+	Outlook  *microsoft.Client
 }
 
 // InitServices builds the services. It fails on an unknown recruiter source.
@@ -72,12 +74,16 @@ func InitServices(config utils.AppConfig, repos *repositories.Repositories) (*Se
 		Schedule: schedule.New(config.ScheduleAPIURL, config.InternalAPIKey),
 		Payments: payments.New(config.PaymentsAPIURL, config.InternalAPIKey),
 		Google:   google.New(config.GoogleClientID, config.GoogleClientSecret, config.GoogleRedirectURL),
+		Outlook: microsoft.New(config.MicrosoftClientID, config.MicrosoftClientSecret, config.MicrosoftRedirectURL,
+			config.MicrosoftTenant),
 	}
-	gmail := NewGmailService(repos.Gmail, clients.Google, config)
+	gmail := NewMailboxService(repos.Gmail, map[string]core.Mailer{
+		core.ProviderGoogle: clients.Google, core.ProviderMicrosoft: clients.Outlook,
+	}, config)
 	// One publisher for the service: emails sent or failed, first applications, replies.
 	events := core.NewPublisher(config.RabbitMQURL)
 	emails := NewEmailService(EmailDeps{
-		Repo: repos.Email, Gmail: gmail, Mailer: clients.Google, Drafter: clients.Ai, Jobs: clients.Job,
+		Repo: repos.Email, Gmail: gmail, Mailer: clients.Google, Outlook: clients.Outlook, Drafter: clients.Ai, Jobs: clients.Job,
 		Resumes: clients.Resume, Tracker: clients.Tracker, Scheduler: clients.Schedule, Quotas: clients.Payments,
 		Events: events, Config: config, Drafts: repos.Draft, Offers: clients.Job, Recruiters: repos.Recruiter,
 	})

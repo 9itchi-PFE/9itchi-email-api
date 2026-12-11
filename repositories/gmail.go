@@ -25,10 +25,10 @@ func (r *gmailRepository) Upsert(ctx context.Context, c *db.GmailConnection) err
 	ctx, cancel := QueryTimeout(ctx)
 	defer cancel()
 	_, err := r.store.Conn(ctx).Exec(ctx, `
-		INSERT INTO gmail_connections (user_id, email, encrypted_token, scopes) VALUES ($1, $2, $3, $4)
-		ON CONFLICT (user_id) DO UPDATE SET email = EXCLUDED.email, encrypted_token = EXCLUDED.encrypted_token,
-			scopes = EXCLUDED.scopes, connected_at = now(), updated_at = now()`,
-		c.UserID, c.Email, c.EncryptedToken, c.Scopes)
+		INSERT INTO gmail_connections (user_id, provider, email, encrypted_token, scopes) VALUES ($1, $2, $3, $4, $5)
+		ON CONFLICT (user_id) DO UPDATE SET provider = EXCLUDED.provider, email = EXCLUDED.email,
+			encrypted_token = EXCLUDED.encrypted_token, scopes = EXCLUDED.scopes, connected_at = now(), updated_at = now()`,
+		c.UserID, c.Provider, c.Email, c.EncryptedToken, c.Scopes)
 	return MapError(err)
 }
 
@@ -37,9 +37,9 @@ func (r *gmailRepository) Get(ctx context.Context, userID string) (*db.GmailConn
 	defer cancel()
 	var c db.GmailConnection
 	err := r.store.Conn(ctx).QueryRow(ctx, `
-		SELECT id, user_id, email, encrypted_token, scopes, connected_at, created_at, updated_at
+		SELECT id, user_id, provider, email, encrypted_token, scopes, connected_at, created_at, updated_at
 		FROM gmail_connections WHERE user_id = $1`, userID).
-		Scan(&c.ID, &c.UserID, &c.Email, &c.EncryptedToken, &c.Scopes, &c.ConnectedAt, &c.CreatedAt, &c.UpdatedAt)
+		Scan(&c.ID, &c.UserID, &c.Provider, &c.Email, &c.EncryptedToken, &c.Scopes, &c.ConnectedAt, &c.CreatedAt, &c.UpdatedAt)
 	if err != nil {
 		return nil, MapError(err)
 	}

@@ -184,3 +184,67 @@ func TestUserGmailStatusForTheTeam(t *testing.T) {
 	require.NotNil(t, apiErr)
 	assert.Equal(t, http.StatusBadRequest, apiErr.Code)
 }
+
+func outlookStateOf(t *testing.T, svc GmailService) string {
+	res, apiErr := svc.Connect(context.Background(), uid, core.ProviderMicrosoft)
+	require.Nil(t, apiErr)
+	const prefix = "https://google/auth?state="
+	require.Contains(t, res.URL, prefix)
+	return res.URL[len(prefix):]
+}
+
+func TestOutlookConnectReplacesGmail(t *testing.T) {
+	g := &stubMailer{configured: true, exchange: &core.GoogleToken{AccessToken: "gacc", RefreshToken: "gref", Expiry: time.Now().Add(time.Hour)}}
+	o := &stubMailer{configured: true, exchange: &core.GoogleToken{AccessToken: "oacc", RefreshToken: "oref", Expiry: time.Now().Add(time.Hour)}}
+	repo := &memGmail{}
+	svc := NewMailboxService(repo, map[string]core.Mailer{core.ProviderGoogle: g, core.ProviderMicrosoft: o}, testCfg)
+
+	_, apiErr := svc.Connect(context.Background(), uid, "yahoo")
+	require.NotNil(t, apiErr)
+	assert.Equal(t, 400, apiErr.Code)
+
+	_, apiErr = svc.GmailCallback(context.Background(), "code", stateOf(t, svc), "")
+	require.Nil(t, apiErr)
+
+	// A Gmail state is refused on the Outlook callback, and the other way round.
+	_, apiErr = svc.Callback(context.Background(), core.ProviderMicrosoft, "code", stateOf(t, svc), "")
+	require.NotNil(t, apiErr)
+	assert.Equal(t, 400, apiErr.Code)
+	_, apiErr = svc.GmailCallback(context.Background(), "code", outlookStateOf(t, svc), "")
+	require.NotNil(t, apiErr)
+
+	redirect, apiErr := svc.Callback(context.Background(), core.ProviderMicrosoft, "code", outlookStateOf(t, svc), "")
+	require.Nil(t, apiErr)
+	assert.Equal(t, "http://client/settings/gmail?gmail=connected", redirect)
+	assert.Equal(t, core.ProviderMicrosoft, repo.conn.Provider)
+	assert.Equal(t, []string{"gref"}, g.revoked, "the replaced Gmail token is revoked")
+
+	st, apiErr := svc.GmailStatus(context.Background(), uid)
+	require.Nil(t, apiErr)
+	assert.Equal(t, core.ProviderMicrosoft, st.Provider)
+
+	acct, apiErr := svc.Account(context.Background(), uid)
+	require.Nil(t, apiErr)
+	assert.Equal(t, "oacc", acct.AccessToken)
+	assert.Equal(t, core.ProviderMicrosoft, acct.Provider)
+
+	// A revoked Outlook says so.
+	o.exchange.Expiry = time.Now().Add(-time.Hour)
+	_, _ = svc.Callback(context.Background(), core.ProviderMicrosoft, "code", outlookStateOf(t, svc), "")
+	o.refreshErr = core.ErrGmailAuth
+	_, apiErr = svc.Account(context.Background(), uid)
+	require.NotNil(t, apiErr)
+	assert.Equal(t, 409, apiErr.Code)
+	assert.Equal(t, "outlook access was revoked, reconnect outlook", apiErr.Error.Error())
+
+	_, apiErr = svc.RevokeGmail(context.Background(), uid)
+	require.Nil(t, apiErr)
+	assert.Equal(t, []string{"oref"}, o.revoked)
+}
+
+func TestOutlookNotConfigured(t *testing.T) {
+	svc := NewMailboxService(&memGmail{}, map[string]core.Mailer{core.ProviderGoogle: &stubMailer{configured: true}}, testCfg)
+	_, apiErr := svc.Connect(context.Background(), uid, core.ProviderMicrosoft)
+	require.NotNil(t, apiErr)
+	assert.Equal(t, 503, apiErr.Code)
+}
