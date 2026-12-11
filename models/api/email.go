@@ -153,6 +153,8 @@ type LinkOffer struct {
 	Source  string `json:"source"`
 	Title   string `json:"title"`
 	Company string `json:"company"`
+	// Domain is the company's own site when the offer shows it (absent otherwise).
+	Domain string `json:"domain,omitempty"`
 }
 
 // DraftFromLinkResponse is the AI's letter for the offer behind a link. JobID is set when the link was a 9itchi

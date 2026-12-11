@@ -101,7 +101,13 @@ func (h *Hunter) Find(ctx context.Context, q core.ContactQuery) (*core.ContactLo
 			return out, err
 		}
 		if wider != nil {
-			data.Emails = wider.Emails
+			// The whole domain lists everybody: keep the people who can hire (an engineer is not the HR).
+			data.Emails = data.Emails[:0]
+			for _, e := range wider.Emails {
+				if hiringContact(core.Contact{Title: e.Position, Department: hunterDepartment(e.Department)}) {
+					data.Emails = append(data.Emails, e)
+				}
+			}
 		}
 	}
 	for _, e := range data.Emails {
@@ -168,6 +174,8 @@ func (h *Hunter) Discover(ctx context.Context, q core.CompanyQuery) ([]core.Comp
 	body := map[string]any{
 		"keywords": map[string]any{"include": q.Terms, "match": "any"},
 		"limit":    min(max(q.Limit, 1), 100),
+		// Startups and mid-sized companies only: a student's spontaneous letter is read there, not in a big group.
+		"headcount": []string{"1-10", "11-50", "51-200", "201-500", "501-1000"},
 	}
 	if q.Country != "" {
 		loc := map[string]string{"country": q.Country}

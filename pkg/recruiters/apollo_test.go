@@ -72,3 +72,32 @@ func TestApolloSearchAndReveal(t *testing.T) {
 	_, err = NewApollo(Config{ApolloAPIKey: "wrong", ApolloURL: srv.URL}).Find(context.Background(), core.ContactQuery{Domain: "acme.tn", MaxCredits: 5})
 	assert.ErrorIs(t, err, core.ErrPeerUnavailable)
 }
+
+func TestApolloSearchesTheCountryAsked(t *testing.T) {
+	var locations [][]string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/api/v1/mixed_people/api_search" {
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		loc := r.URL.Query()["person_locations[]"]
+		locations = append(locations, loc)
+		_, _ = w.Write([]byte(`{"people":[]}`))
+	}))
+	defer srv.Close()
+	a := NewApollo(Config{ApolloAPIKey: "key", ApolloURL: srv.URL})
+
+	_, err := a.Find(context.Background(), core.ContactQuery{Domain: "acme.com", Country: "tn", MaxCredits: 5})
+	require.NoError(t, err)
+	assert.Equal(t, [][]string{{"Tunisia"}}, locations, "a foreign domain: only the people working in the country")
+
+	locations = nil
+	_, err = a.Find(context.Background(), core.ContactQuery{Domain: "acme.tn", Country: "TN", MaxCredits: 5})
+	require.NoError(t, err)
+	assert.Equal(t, [][]string{{"Tunisia"}, nil}, locations, "a .tn company nobody places is searched again without the place")
+
+	locations = nil
+	_, err = a.Find(context.Background(), core.ContactQuery{Domain: "acme.com", MaxCredits: 5})
+	require.NoError(t, err)
+	assert.Equal(t, [][]string{nil}, locations, "no country asked: no place filter")
+}

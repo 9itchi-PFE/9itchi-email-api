@@ -33,7 +33,7 @@ func (f *fakeOffers) ReadOffer(_ context.Context, rawURL, text string) (*core.Of
 	if f.offer != nil {
 		return f.offer, nil
 	}
-	return &core.OfferText{Source: "jobs.example", Title: "Stage Go", Company: "Acme", Description: "Backend Go"}, nil
+	return &core.OfferText{Source: "jobs.example", Title: "Stage Go", Company: "Acme", Description: "Backend Go", Domain: "acme.example"}, nil
 }
 
 func linkHarness(quotas map[string]int) (*harness, *emailService, *fakeOffers) {
@@ -77,7 +77,7 @@ func TestDraftFromLinkReadsKeepsAndCounts(t *testing.T) {
 	out, apiErr := svc.DraftFromLink(context.Background(), uid, req)
 	require.Nil(t, apiErr)
 	assert.Nil(t, out.JobID)
-	assert.Equal(t, api.LinkOffer{Source: "jobs.example", Title: "Stage Go", Company: "Acme"}, out.Offer)
+	assert.Equal(t, api.LinkOffer{Source: "jobs.example", Title: "Stage Go", Company: "Acme", Domain: "acme.example"}, out.Offer, "the company's site reaches the recruiter card")
 	assert.Equal(t, "https://jobs.example/1", offers.gotURL)
 	assert.Equal(t, core.DraftInput{JobTitle: "Stage Go", Company: "Acme", JobDescription: "Backend Go", CandidateSummary: "Ines, ENIS", Language: "en", Tone: "formal"}, h.draft.in)
 	assert.Equal(t, 1, out.Used)

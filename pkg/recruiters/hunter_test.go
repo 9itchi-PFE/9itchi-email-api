@@ -112,3 +112,40 @@ func TestHunterDiscover(t *testing.T) {
 		core.CompanyQuery{Terms: []string{"data"}, Country: "TN", Limit: 20})
 	assert.ErrorIs(t, err, core.ErrPeerUnavailable)
 }
+
+func TestHunterWiderSearchKeepsOnlyPeopleWhoHire(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		q := r.URL.Query()
+		if q.Get("department") == "hr" {
+			_, _ = w.Write([]byte(`{"data":{"domain":"mixed.tn","emails":[]}}`))
+			return
+		}
+		_, _ = w.Write([]byte(`{"data":{"domain":"mixed.tn","emails":[
+			{"value":"dev@mixed.tn","first_name":"Dev","position":"Full Stack Developer","department":"it"},
+			{"value":"ana@mixed.tn","first_name":"Ana","position":"Special Investigator","department":"management"},
+			{"value":"ceo@mixed.tn","first_name":"Lina","position":"CEO","department":"executive"},
+			{"value":"talent@mixed.tn","first_name":"Sam","position":"Talent Partner","department":"other"}]}}`))
+	}))
+	defer srv.Close()
+	got, err := NewHunter(Config{HunterAPIKey: "key", HunterURL: srv.URL}).Find(context.Background(), core.ContactQuery{Domain: "mixed.tn", MaxCredits: 5})
+	require.NoError(t, err)
+	var emails []string
+	for _, c := range got.Contacts {
+		emails = append(emails, c.Email)
+	}
+	assert.Equal(t, []string{"ceo@mixed.tn", "talent@mixed.tn"}, emails, "the developer and the investigator are not who hires")
+}
+
+func TestHunterDiscoverAsksStartupsAndMidSizedCompanies(t *testing.T) {
+	var body struct {
+		Headcount []string `json:"headcount"`
+	}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		require.NoError(t, json.NewDecoder(r.Body).Decode(&body))
+		_, _ = w.Write([]byte(`{"data":[]}`))
+	}))
+	defer srv.Close()
+	_, err := NewHunter(Config{HunterAPIKey: "key", HunterURL: srv.URL}).Discover(context.Background(), core.CompanyQuery{Terms: []string{"data"}, Limit: 5})
+	require.NoError(t, err)
+	assert.Equal(t, []string{"1-10", "11-50", "51-200", "201-500", "501-1000"}, body.Headcount)
+}

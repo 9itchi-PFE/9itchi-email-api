@@ -77,6 +77,10 @@ func (s *recruiterService) AtCompany(ctx context.Context, userID string, req api
 	if !ok {
 		return nil, apiError(http.StatusBadRequest, "invalid domain")
 	}
+	if notCompanyHost(domain) {
+		// An offer link to a job board, an agency or this site says nothing about the company: ask by name.
+		domain = ""
+	}
 	q := companyQuery{
 		Company: strings.ToLower(name), Domain: domain, Goal: strings.ToLower(strings.Join(strings.Fields(req.Goal), " ")),
 		Contacts: perCompany,

@@ -53,14 +53,14 @@ func TestReadOffer(t *testing.T) {
 			_, _ = w.Write([]byte(`{"error":"this site cannot be read: paste the offer text"}`))
 			return
 		}
-		_, _ = w.Write([]byte(`{"source":"jobs.example","title":"Stage Go","company":"Acme","location":"Tunis","description":"d","apply_email":"rh@acme.example"}`))
+		_, _ = w.Write([]byte(`{"source":"jobs.example","title":"Stage Go","company":"Acme","location":"Tunis","description":"d","apply_email":"rh@acme.example","company_domain":"acme.example"}`))
 	}))
 	defer srv.Close()
 	c := New(srv.URL, "key")
 
 	offer, err := c.ReadOffer(context.Background(), "https://jobs.example/1", "")
 	require.NoError(t, err)
-	assert.Equal(t, &core.OfferText{Source: "jobs.example", Title: "Stage Go", Company: "Acme", Description: "d", ApplyEmail: "rh@acme.example"}, offer)
+	assert.Equal(t, &core.OfferText{Source: "jobs.example", Title: "Stage Go", Company: "Acme", Description: "d", ApplyEmail: "rh@acme.example", Domain: "acme.example"}, offer)
 	_, sent := got["text"]
 	assert.False(t, sent, "no text is not sent")
 

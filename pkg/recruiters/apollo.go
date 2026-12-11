@@ -75,8 +75,21 @@ func (a *Apollo) Find(ctx context.Context, q core.ContactQuery) (*core.ContactLo
 	var found struct {
 		People []apolloPerson `json:"people"`
 	}
+	// Where the people work: a global company's head office is not who reads a Tunisian student's letter. A company
+	// on the country's own domain (acme.tn) is local by definition, so it is searched again without the place when
+	// nobody there states one.
+	country := countryNames[strings.ToUpper(q.Country)]
+	if country != "" {
+		params.Set("person_locations[]", country)
+	}
 	if _, err := a.post(ctx, "/api/v1/mixed_people/api_search", params, &found); err != nil {
 		return &core.ContactLookup{}, err
+	}
+	if country != "" && len(found.People) == 0 && strings.HasSuffix(q.Domain, "."+strings.ToLower(q.Country)) {
+		params.Del("person_locations[]")
+		if _, err := a.post(ctx, "/api/v1/mixed_people/api_search", params, &found); err != nil {
+			return &core.ContactLookup{}, err
+		}
 	}
 	people := make([]apolloPerson, 0, len(found.People))
 	for _, p := range found.People {
@@ -175,7 +188,8 @@ func apolloDepartment(title string) string {
 	switch {
 	case apolloTitleRank(title) == 2:
 		return "hr"
-	case strings.Contains(t, "founder"), strings.Contains(t, "ceo"):
+	case strings.Contains(t, "founder"), strings.Contains(t, "ceo"), strings.Contains(t, "gérant"), strings.Contains(t, "gerant"),
+		strings.Contains(t, "directeur général"), strings.Contains(t, "managing director"), strings.Contains(t, "pdg"):
 		return "executive"
 	case strings.Contains(t, "cto"), strings.Contains(t, "engineering"):
 		return "engineering"

@@ -246,10 +246,13 @@ type CompanyDiscoverer interface {
 }
 
 // ContactQuery asks for the people who hire at a company: by Domain, else by Company name (only finders that can
-// resolve a name answer then). MaxCredits is how many paid credits the finder may still spend this month.
+// resolve a name answer then). Country (alpha-2, "" = anywhere) is where the people should work: a finder that can
+// filter by place keeps the people of that country (a global company's head office is not who reads a Tunisian PFE
+// letter). MaxCredits is how many paid credits the finder may still spend this month.
 type ContactQuery struct {
 	Domain     string
 	Company    string
+	Country    string
 	MaxCredits int
 }
 
@@ -327,6 +330,9 @@ type OfferText struct {
 	Company     string
 	Description string
 	ApplyEmail  string
+	// Domain is the company's own site when the offer shows it ("" when it does not): the recruiter lookup asks
+	// for it instead of guessing the company from its name.
+	Domain string
 }
 
 // OfferReader calls 9itchi-job-api to read one offer link. text, when given, is the offer as the student pasted
