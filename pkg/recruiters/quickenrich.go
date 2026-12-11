@@ -80,11 +80,15 @@ func (e *QuickEnrich) Find(ctx context.Context, q core.ContactQuery) (*core.Cont
 		return &core.ContactLookup{}, fmt.Errorf("%w: quickenrich credits exhausted", core.ErrPeerUnavailable)
 	case resp.StatusCode == http.StatusTooManyRequests:
 		return &core.ContactLookup{}, fmt.Errorf("%w: quickenrich rate limit", core.ErrPeerUnavailable)
-	case resp.StatusCode == http.StatusBadRequest || resp.StatusCode == http.StatusNotFound ||
-		resp.StatusCode == http.StatusUnprocessableEntity:
+	case resp.StatusCode == http.StatusNotFound:
 		// A company QuickEnrich does not know: nobody, no credit.
 		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 1<<20))
 		return &core.ContactLookup{Domain: q.Domain}, nil
+	case resp.StatusCode == http.StatusBadRequest || resp.StatusCode == http.StatusUnprocessableEntity:
+		// A request it refuses is not "nobody here": an error, so the status shows in the log and the domain is not
+		// cached as empty for 90 days.
+		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 1<<20))
+		return &core.ContactLookup{}, fmt.Errorf("%w: quickenrich status %d", core.ErrPeerUnavailable, resp.StatusCode)
 	case resp.StatusCode != http.StatusOK:
 		return &core.ContactLookup{}, fmt.Errorf("%w: quickenrich status %d", core.ErrPeerUnavailable, resp.StatusCode)
 	}
@@ -130,6 +134,9 @@ func (e *QuickEnrich) Find(ctx context.Context, q core.ContactQuery) (*core.Cont
 		}
 		if strings.TrimSpace(p.EmailVerificationDate) != "" {
 			c.Verification, c.Confidence = "valid", 85
+		}
+		if !hiringContact(c) {
+			continue
 		}
 		lookup.Contacts = append(lookup.Contacts, c)
 	}

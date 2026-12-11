@@ -144,7 +144,7 @@ func (s *emailService) DraftFromLink(ctx context.Context, userID string, req api
 	if title == "" {
 		title = linkTitleFallback
 	}
-	shown := api.LinkOffer{Source: offer.Source, Title: title, Company: offer.Company}
+	shown := api.LinkOffer{Source: offer.Source, Title: title, Company: offer.Company, Domain: offer.Domain}
 	if shown.Source == "" {
 		shown.Source = linkSource(u)
 	}

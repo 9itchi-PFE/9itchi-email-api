@@ -41,6 +41,7 @@ func (c *Client) ReadOffer(ctx context.Context, rawURL, text string) (*core.Offe
 		Location    string `json:"location"`
 		Description string `json:"description"`
 		ApplyEmail  string `json:"apply_email"`
+		Domain      string `json:"company_domain"`
 	}
 	body := struct {
 		URL  string `json:"url"`
@@ -53,7 +54,7 @@ func (c *Client) ReadOffer(ctx context.Context, rawURL, text string) (*core.Offe
 		return nil, err
 	}
 	return &core.OfferText{
-		Source: out.Source, Title: out.Title, Company: out.Company, Description: out.Description, ApplyEmail: out.ApplyEmail,
+		Source: out.Source, Title: out.Title, Company: out.Company, Description: out.Description, ApplyEmail: out.ApplyEmail, Domain: out.Domain,
 	}, nil
 }
 

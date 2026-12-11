@@ -31,6 +31,8 @@ func TestQuickEnrichFind(t *testing.T) {
 			_, _ = w.Write([]byte(`{"success":true,"code":200,"data":[],"meta":{"credits_used":0,"reason":"EMPLOYEE_NOT_FOUND"}}`))
 		case "broke.tn":
 			w.WriteHeader(http.StatusPaymentRequired)
+		case "refused.tn":
+			w.WriteHeader(http.StatusUnprocessableEntity)
 		default:
 			_, _ = w.Write([]byte(`{"success":true,"code":200,"data":[
 				{"first_name":"Ali","last_name":"Ben","title":"Software Engineer","email":"ali@x.tn"},
@@ -50,8 +52,7 @@ func TestQuickEnrichFind(t *testing.T) {
 	assert.Equal(t, &core.ContactLookup{Credits: 1, KeyCredits: map[string]int{"key": 1}, Domain: "x.tn", Company: "X SA", Contacts: []core.Contact{
 		{Email: "sarra@x.tn", FirstName: "Sarra", LastName: "Gharbi", Title: "HR Manager", Department: "hr",
 			LinkedInURL: "https://www.linkedin.com/in/sarra", Confidence: 85, Verification: "valid"},
-		{Email: "ali@x.tn", FirstName: "Ali", LastName: "Ben", Title: "Software Engineer", Department: "other", Confidence: 60},
-	}}, got, "HR first, personal mailboxes and empty emails dropped")
+	}}, got, "HR only: engineers, personal mailboxes and empty emails dropped")
 
 	got, err = e.Find(ctx, core.ContactQuery{Domain: "empty.tn", MaxCredits: 5})
 	require.NoError(t, err)
@@ -64,6 +65,9 @@ func TestQuickEnrichFind(t *testing.T) {
 
 	_, err = e.Find(ctx, core.ContactQuery{Domain: "broke.tn", MaxCredits: 5})
 	assert.True(t, errors.Is(err, core.ErrPeerUnavailable))
+
+	_, err = e.Find(ctx, core.ContactQuery{Domain: "refused.tn", MaxCredits: 5})
+	assert.True(t, errors.Is(err, core.ErrPeerUnavailable), "a refused request is an error, not nobody (it would be cached as empty)")
 
 	got, err = e.Find(ctx, core.ContactQuery{Company: "Acme", MaxCredits: 5})
 	require.NoError(t, err)

@@ -194,3 +194,29 @@ func TestCompanyKeyAndNamedLookup(t *testing.T) {
 	require.NoError(t, err)
 	assert.Nil(t, none)
 }
+
+func TestRecruiterAtCompanyIgnoresAnOwnSiteLinkAndAskedByName(t *testing.T) {
+	h := newRecruiterHarness(nil)
+	hunter := &namedFinder{name: "hunter", domain: "datanomix.io", company: "Datanomix"}
+	apollo := &namedFinder{name: "apollo"}
+	h.svc.Finders = []core.ContactFinder{hunter, apollo}
+	h.svc.Caps = map[string]int{"hunter": 50, "apollo": 50}
+
+	out, apiErr := h.svc.AtCompany(context.Background(), uid, companyReq("https://9itchi-pfe.com/offres/abc"))
+	require.Nil(t, apiErr)
+	require.Len(t, out.Items, 1)
+	require.Len(t, hunter.got, 1)
+	assert.Empty(t, hunter.got[0].Domain, "this site's own address is not the company's: asked by name")
+	assert.Equal(t, "datanomix.io", out.Items[0].Domain)
+}
+
+func TestRecruiterAtCompanyDropsAJobBoardAFinderNamed(t *testing.T) {
+	h := newRecruiterHarness(nil)
+	h.svc.Finders = []core.ContactFinder{&namedFinder{name: "hunter", domain: "stage.tn", company: "Datanomix"}}
+	h.svc.Caps = map[string]int{"hunter": 50}
+
+	_, apiErr := h.svc.AtCompany(context.Background(), uid, companyReq(""))
+	require.NotNil(t, apiErr)
+	assert.Equal(t, http.StatusNotFound, apiErr.Code)
+	assert.Empty(t, h.pool.companies, "a job board is not a company")
+}

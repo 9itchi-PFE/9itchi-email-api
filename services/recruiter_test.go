@@ -807,3 +807,25 @@ func TestFinderOrderRotatesThreeProviders(t *testing.T) {
 	assert.ElementsMatch(t, []string{"hunter", "hunter", "apollo", "apollo", "quickenrich", "quickenrich"}, firsts, "equal use: each takes the first turn")
 	assert.ElementsMatch(t, []string{"hunter", "hunter", "apollo", "apollo", "quickenrich", "quickenrich"}, seconds, "and the fallback order rotates too")
 }
+
+func TestRecruiterSearchLeavesBigCompaniesOutAndAsksTheCountry(t *testing.T) {
+	h := newRecruiterHarness(nil)
+	h.offers.out = append([]core.OfferCompany{
+		{Company: "Google", Domain: "google.com", Description: "Python at scale.", Country: "TN", MatchedTerms: []string{"Python"}},
+		{Company: "KPMG Tunisie", Domain: "careers.kpmg.com", Description: "Data audit.", Country: "TN", MatchedTerms: []string{"Python", "data"}},
+		{Company: "Telnet", Domain: "9itchi-pfe.com", Description: "Telnet fait de la data et du Python.", Country: "TN", MatchedTerms: []string{"Python"}},
+	}, h.offers.out...)
+	h.disc.out = nil
+
+	out, apiErr := h.svc.Search(context.Background(), uid, searchReq(5, "Python"))
+	require.Nil(t, apiErr)
+	require.NotEmpty(t, out.Items)
+	for _, q := range h.finder.got {
+		assert.NotContains(t, []string{"google.com", "careers.kpmg.com", "9itchi-pfe.com"}, q.Domain, "never asked for a big group or this site")
+		assert.Equal(t, "TN", q.Country, "the finder is told where the people should work")
+	}
+	for _, it := range out.Items {
+		assert.NotEqual(t, "Google", it.Company)
+		assert.NotEqual(t, "KPMG Tunisie", it.Company)
+	}
+}

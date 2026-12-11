@@ -85,6 +85,13 @@ func (s *recruiterService) prospect(ctx context.Context, userID string, q prospe
 	var cands []*candidate
 	byKey := map[string]*candidate{}
 	add := func(c db.Company, extra []string) bool {
+		if notCompanyHost(c.Domain) {
+			// A job board, an agency or this site stored as the company's domain: look the company up by name.
+			c.Domain, c.ID = "", ""
+		}
+		if tooBig(c) {
+			return false
+		}
 		key := c.Domain
 		if key == "" {
 			key = "name:" + wordText(c.Name)
@@ -274,7 +281,7 @@ func (s *recruiterService) companyPeople(ctx context.Context, c *candidate, skip
 		if err != nil {
 			return nil, false, err
 		}
-		if people := usableContacts(rows); len(people) > 0 {
+		if people := relevantContacts(usableContacts(rows), c.company.SizeRange); len(people) > 0 {
 			return people, true, nil
 		}
 	}
@@ -299,7 +306,7 @@ func (s *recruiterService) companyPeople(ctx context.Context, c *candidate, skip
 				continue
 			}
 		}
-		res, err := f.Find(ctx, core.ContactQuery{Domain: domain, Company: c.company.Name, MaxCredits: budgets[name]})
+		res, err := f.Find(ctx, core.ContactQuery{Domain: domain, Company: c.company.Name, Country: c.company.Country, MaxCredits: budgets[name]})
 		if res == nil {
 			res = &core.ContactLookup{}
 		}
@@ -335,6 +342,10 @@ func (s *recruiterService) companyPeople(ctx context.Context, c *candidate, skip
 				utils.Logger.Logger.Infow("contact finder named another company", "provider", name)
 				continue
 			}
+			if notCompanyHost(d) {
+				utils.Logger.Logger.Infow("contact finder named a board or agency", "provider", name)
+				continue
+			}
 			if skip[d] {
 				return nil, false, nil
 			}
@@ -365,7 +376,7 @@ func (s *recruiterService) companyPeople(ctx context.Context, c *candidate, skip
 			if err != nil {
 				return nil, false, err
 			}
-			if row != nil && usable(*row) {
+			if row != nil && usable(*row) && relevantContact(*row, c.company.SizeRange) {
 				people = append(people, *row)
 			}
 		}
@@ -519,9 +530,21 @@ func usableContacts(rows []db.Contact) []db.Contact {
 	return out
 }
 
+// relevantContacts keeps the people worth proposing (relevantContact).
+func relevantContacts(rows []db.Contact, size string) []db.Contact {
+	out := make([]db.Contact, 0, len(rows))
+	for _, r := range rows {
+		if relevantContact(r, size) {
+			out = append(out, r)
+		}
+	}
+	return out
+}
+
 func sortCandidates(cands []*candidate) {
 	slices.SortStableFunc(cands, func(a, b *candidate) int {
-		return cmp.Or(cmp.Compare(boolInt(b.local), boolInt(a.local)), cmp.Compare(len(b.matched), len(a.matched)), cmp.Compare(a.order, b.order))
+		return cmp.Or(cmp.Compare(boolInt(b.local), boolInt(a.local)), cmp.Compare(len(b.matched), len(a.matched)),
+			cmp.Compare(sizeFit(b.company.SizeRange), sizeFit(a.company.SizeRange)), cmp.Compare(a.order, b.order))
 	})
 	for i, c := range cands {
 		c.order = i
