@@ -40,7 +40,10 @@ func (m *memMatches) Find(_ context.Context, userID, jobID, resumeID, language, 
 	return nil, repositories.ErrNotFound
 }
 
-func (m *memMatches) Save(_ context.Context, r *db.JobMatch) (*db.JobMatch, error) {
+func (m *memMatches) Save(ctx context.Context, r *db.JobMatch) (*db.JobMatch, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if m.saveErr != nil {
@@ -88,11 +91,15 @@ type fakeMatcher struct {
 	calls      int
 	in         core.MatchInput
 	err        error
+	onCall     func()
 }
 
 func (f *fakeMatcher) Match(_ context.Context, in core.MatchInput) (*core.MatchResult, error) {
 	f.calls++
 	f.in = in
+	if f.onCall != nil {
+		f.onCall()
+	}
 	if f.err != nil {
 		return nil, f.err
 	}
@@ -130,6 +137,22 @@ func newMatchHarness(quotas map[string]int) *matchHarness {
 type mapQuota map[string]int
 
 func (m mapQuota) Quotas(context.Context, string) (map[string]int, error) { return m, nil }
+
+func TestMatchIsKeptWhenTheUserLeavesDuringTheCall(t *testing.T) {
+	h := newMatchHarness(map[string]int{core.QuotaAIMatches: 2})
+	ctx, cancel := context.WithCancel(context.Background())
+	h.ai.onCall = cancel
+	req := api.MatchRequest{JobID: jobID, ResumeID: resumID}
+
+	res, apiErr := h.svc.Match(ctx, uid, req)
+	require.Nil(t, apiErr, "the reading was paid for: it is saved")
+	assert.Equal(t, 68, res.Score)
+
+	h.ai.onCall = nil
+	_, apiErr = h.svc.Find(context.Background(), uid, req)
+	require.Nil(t, apiErr, "found again when the user comes back, without a new call")
+	assert.Equal(t, 1, h.ai.calls)
+}
 
 func TestMatchIsAskedOnceAndCounted(t *testing.T) {
 	h := newMatchHarness(map[string]int{core.QuotaAIMatches: 2})

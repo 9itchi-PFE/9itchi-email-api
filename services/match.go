@@ -160,6 +160,8 @@ func (s *matchService) Match(ctx context.Context, userID string, req api.MatchRe
 	if err != nil {
 		return nil, peerError(err, "job not found")
 	}
+	// The reading is paid for: it is kept even if the user left meanwhile, and is there when they come back.
+	ctx = context.WithoutCancel(ctx)
 	if score != nil {
 		m, err = s.Repo.Upgrade(ctx, &db.JobMatch{
 			ID: score.ID, UserID: userID, Score: res.Score, Level: res.Level, Strengths: res.Strengths, Gaps: res.Gaps,

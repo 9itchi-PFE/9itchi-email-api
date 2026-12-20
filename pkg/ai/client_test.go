@@ -5,13 +5,105 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"9itchi-email-api/core"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
+
+func fast(c *Client) *Client {
+	c.Backoff = func(int) time.Duration { return 0 }
+	c.Grace = 30 * time.Millisecond
+	return c
+}
+
+const matchReply = `{"score":68,"level":"good","strengths":["a"],"gaps":[],"advice":"x"}`
+
+func TestMatchTransientFailureIsTriedAgain(t *testing.T) {
+	var calls atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if calls.Add(1) < 3 {
+			w.WriteHeader(http.StatusTooManyRequests)
+			return
+		}
+		_, _ = w.Write([]byte(matchReply))
+	}))
+	defer srv.Close()
+	res, err := fast(New(srv.URL, "key")).Match(context.Background(), core.MatchInput{JobTitle: "Stage"})
+	require.NoError(t, err)
+	assert.Equal(t, 68, res.Score)
+	assert.EqualValues(t, 3, calls.Load())
+}
+
+func TestMatchGivesUpAfterMaxAttempts(t *testing.T) {
+	var calls atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls.Add(1)
+		w.WriteHeader(http.StatusBadGateway)
+	}))
+	defer srv.Close()
+	_, err := fast(New(srv.URL, "key")).Match(context.Background(), core.MatchInput{JobTitle: "Stage"})
+	assert.ErrorIs(t, err, core.ErrPeerUnavailable)
+	assert.EqualValues(t, maxAttempts, calls.Load())
+}
+
+func TestMatchOtherFailuresAreNotTriedAgain(t *testing.T) {
+	for name, status := range map[string]int{"internal": http.StatusInternalServerError, "unauthorized": http.StatusUnauthorized, "unprocessable": http.StatusUnprocessableEntity} {
+		var calls atomic.Int32
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			calls.Add(1)
+			w.WriteHeader(status)
+		}))
+		_, err := fast(New(srv.URL, "key")).Match(context.Background(), core.MatchInput{JobTitle: "Stage"})
+		srv.Close()
+		require.Error(t, err, name)
+		assert.EqualValues(t, 1, calls.Load(), name)
+	}
+}
+
+func TestMatchNoRetryWhenTheDeadlineIsNear(t *testing.T) {
+	var calls atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls.Add(1)
+		w.WriteHeader(http.StatusServiceUnavailable)
+	}))
+	defer srv.Close()
+	ctx, cancel := context.WithTimeout(context.Background(), minRetryWindow/2)
+	defer cancel()
+	_, err := fast(New(srv.URL, "key")).Match(ctx, core.MatchInput{JobTitle: "Stage"})
+	assert.ErrorIs(t, err, core.ErrPeerUnavailable)
+	assert.EqualValues(t, 1, calls.Load())
+}
+
+func TestMatchInFlightSurvivesTheUserLeaving(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		time.Sleep(10 * time.Millisecond)
+		_, _ = w.Write([]byte(matchReply))
+	}))
+	defer srv.Close()
+	ctx, cancel := context.WithCancel(context.Background())
+	time.AfterFunc(2*time.Millisecond, cancel)
+	res, err := fast(New(srv.URL, "key")).Match(ctx, core.MatchInput{JobTitle: "Stage"})
+	require.NoError(t, err)
+	assert.Equal(t, 68, res.Score)
+}
+
+func TestMatchCallStopsAfterTheGrace(t *testing.T) {
+	release := make(chan struct{})
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { <-release }))
+	defer srv.Close()
+	defer close(release)
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Millisecond)
+	defer cancel()
+	start := time.Now()
+	_, err := fast(New(srv.URL, "key")).Match(ctx, core.MatchInput{JobTitle: "Stage"})
+	assert.ErrorIs(t, err, core.ErrPeerUnavailable)
+	assert.Less(t, time.Since(start), 2*time.Second)
+}
 
 func TestMatchKeywordsPassThrough(t *testing.T) {
 	reply := `{"score":68,"level":"good","strengths":["a"],"gaps":[],"advice":"x","keywords":{"matched":["React"],"missing":["Docker","C++"]},"keyword_coverage":33}`

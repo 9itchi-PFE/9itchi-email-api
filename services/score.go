@@ -114,7 +114,8 @@ func (s *scoreService) Score(ctx context.Context, userID string, req api.ScoreRe
 			items = append(items, scoreFailed(jobID, "ai", err))
 			continue
 		}
-		m, err = s.Repo.Save(ctx, &db.JobMatch{
+		// The reading is paid for: it is kept even if the user left meanwhile (next time it is cached).
+		m, err = s.Repo.Save(context.WithoutCancel(ctx), &db.JobMatch{
 			UserID: userID, JobID: jobID, ResumeID: req.ResumeID, Language: language, InputHash: hash,
 			Score: res.Score, Level: res.Level, Strengths: res.Strengths, Gaps: res.Gaps, Advice: res.Advice,
 			Keywords:        db.MatchKeywords{Matched: res.KeywordsMatched, Missing: res.KeywordsMissing},

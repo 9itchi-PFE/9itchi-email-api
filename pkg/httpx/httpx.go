@@ -61,7 +61,7 @@ func Do(ctx context.Context, hc *http.Client, r Request, out any) error {
 	}
 	if resp.StatusCode < 200 || resp.StatusCode > 299 {
 		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 1<<20))
-		return fmt.Errorf("%w: status %d", core.ErrPeerUnavailable, resp.StatusCode)
+		return &StatusError{Status: resp.StatusCode}
 	}
 	if out == nil {
 		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 1<<20))
@@ -69,6 +69,14 @@ func Do(ctx context.Context, hc *http.Client, r Request, out any) error {
 	}
 	return json.NewDecoder(io.LimitReader(resp.Body, 4<<20)).Decode(out)
 }
+
+// StatusError is an unexpected status of a peer (not 404 nor 422): it is core.ErrPeerUnavailable, with the status for
+// callers that retry some of them.
+type StatusError struct{ Status int }
+
+func (e *StatusError) Error() string { return fmt.Sprintf("%v: status %d", core.ErrPeerUnavailable, e.Status) }
+
+func (e *StatusError) Unwrap() error { return core.ErrPeerUnavailable }
 
 // URL joins a base URL and a path.
 func URL(base, path string) string { return strings.TrimRight(base, "/") + path }
