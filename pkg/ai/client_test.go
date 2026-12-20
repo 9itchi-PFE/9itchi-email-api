@@ -79,15 +79,47 @@ func TestMatchNoRetryWhenTheDeadlineIsNear(t *testing.T) {
 	assert.EqualValues(t, 1, calls.Load())
 }
 
+func TestMatchNoRetryOutsideTheBudgetWithoutDeadline(t *testing.T) {
+	var calls atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls.Add(1)
+		time.Sleep(150 * time.Millisecond)
+		w.WriteHeader(http.StatusServiceUnavailable)
+	}))
+	defer srv.Close()
+	c := fast(New(srv.URL, "key"))
+	c.Budget = 200 * time.Millisecond
+	_, err := c.Match(context.Background(), core.MatchInput{JobTitle: "Stage"})
+	assert.ErrorIs(t, err, core.ErrPeerUnavailable)
+	assert.EqualValues(t, 1, calls.Load(), "the budget is spent: no retry that nginx would cut")
+}
+
+func TestMatchNoRetryAfterASlowFailedAttempt(t *testing.T) {
+	var calls atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls.Add(1)
+		time.Sleep(100 * time.Millisecond)
+		w.WriteHeader(http.StatusBadGateway)
+	}))
+	defer srv.Close()
+	c := fast(New(srv.URL, "key"))
+	c.SlowAfter = 50 * time.Millisecond
+	_, err := c.Match(context.Background(), core.MatchInput{JobTitle: "Stage"})
+	assert.ErrorIs(t, err, core.ErrPeerUnavailable)
+	assert.EqualValues(t, 1, calls.Load())
+}
+
 func TestMatchInFlightSurvivesTheUserLeaving(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		time.Sleep(10 * time.Millisecond)
+		time.Sleep(50 * time.Millisecond)
 		_, _ = w.Write([]byte(matchReply))
 	}))
 	defer srv.Close()
 	ctx, cancel := context.WithCancel(context.Background())
 	time.AfterFunc(2*time.Millisecond, cancel)
-	res, err := fast(New(srv.URL, "key")).Match(ctx, core.MatchInput{JobTitle: "Stage"})
+	c := fast(New(srv.URL, "key"))
+	c.Grace = 300 * time.Millisecond
+	res, err := c.Match(ctx, core.MatchInput{JobTitle: "Stage"})
 	require.NoError(t, err)
 	assert.Equal(t, 68, res.Score)
 }

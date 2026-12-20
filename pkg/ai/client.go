@@ -19,6 +19,10 @@ const (
 	maxAttempts = 3
 	// minRetryWindow: a retry is not started when the caller's deadline leaves less than this after the pause.
 	minRetryWindow = 10 * time.Second
+	// budgetMargin is added to attemptTimeout for a call's total budget (105 s, behind nginx's 120 s).
+	budgetMargin = 5 * time.Second
+	// slowAttempt: a failed attempt that took longer is not tried again (a long provider walk ended in an error).
+	slowAttempt = 20 * time.Second
 	// inflightGrace is how long a call already sent may go on after its caller's context ends (the user left): its
 	// answer is usually seconds away and the provider call is paid for.
 	inflightGrace = 15 * time.Second
@@ -33,6 +37,10 @@ type Client struct {
 	// after its caller's context ends (default inflightGrace). Zero values are the defaults; tests set them.
 	Backoff func(attempt int) time.Duration
 	Grace   time.Duration
+	// Budget (default 105 s) is the most a call with its retries may take; SlowAfter (default 20 s) the length of a
+	// failed attempt after which it is not tried again.
+	Budget    time.Duration
+	SlowAfter time.Duration
 }
 
 func New(baseURL, apiKey string) *Client {
@@ -57,21 +65,40 @@ func (c *Client) grace() time.Duration {
 	return inflightGrace
 }
 
-// call sends the request, trying a transient failure again with a growing pause. A call that timed out is not tried
-// again (ai-api is slow, not failed). Once sent, a call survives its caller's context for the grace period.
+func (c *Client) slowAttempt() time.Duration {
+	if c.SlowAfter > 0 {
+		return c.SlowAfter
+	}
+	return slowAttempt
+}
+
+func (c *Client) budget() time.Duration {
+	if c.Budget > 0 {
+		return c.Budget
+	}
+	return attemptTimeout + budgetMargin
+}
+
+// call sends the request, trying a transient failure again with a growing pause, within the call's total budget (nginx
+// cuts a request at 120 s: a retry that cannot finish before then only ends in a raw 504). A call that timed out, or
+// whose failed attempt was already slow, is not tried again (ai-api is slow, not failed). Once sent, a call survives
+// its caller's context for the grace period.
 func (c *Client) call(ctx context.Context, r httpx.Request, out any) error {
 	var err error
+	start, budget := time.Now(), c.budget()
 	for attempt := 1; attempt <= maxAttempts; attempt++ {
 		if ctx.Err() != nil {
 			return core.ErrPeerUnavailable
 		}
+		began := time.Now()
 		var timedOut bool
-		timedOut, err = c.once(ctx, r, out)
+		timedOut, err = c.once(ctx, r, out, min(attemptTimeout, budget-time.Since(start)))
 		if err == nil || timedOut || ctx.Err() != nil || !transient(err) {
 			return err
 		}
 		pause := c.backoff(attempt)
-		if attempt == maxAttempts || remaining(ctx) < pause+minRetryWindow {
+		if attempt == maxAttempts || time.Since(began) > c.slowAttempt() ||
+			time.Since(start)+pause+minRetryWindow > budget || remaining(ctx) < pause+minRetryWindow {
 			break
 		}
 		select {
@@ -83,8 +110,8 @@ func (c *Client) call(ctx context.Context, r httpx.Request, out any) error {
 	return err
 }
 
-func (c *Client) once(ctx context.Context, r httpx.Request, out any) (timedOut bool, err error) {
-	cctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), attemptTimeout)
+func (c *Client) once(ctx context.Context, r httpx.Request, out any, timeout time.Duration) (timedOut bool, err error) {
+	cctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), timeout)
 	stop := context.AfterFunc(ctx, func() { time.AfterFunc(c.grace(), cancel) })
 	defer func() { stop(); cancel() }()
 	err = httpx.Do(cctx, c.HTTP, r, out)
