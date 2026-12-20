@@ -74,7 +74,9 @@ func Do(ctx context.Context, hc *http.Client, r Request, out any) error {
 // callers that retry some of them.
 type StatusError struct{ Status int }
 
-func (e *StatusError) Error() string { return fmt.Sprintf("%v: status %d", core.ErrPeerUnavailable, e.Status) }
+func (e *StatusError) Error() string {
+	return fmt.Sprintf("%v: status %d", core.ErrPeerUnavailable, e.Status)
+}
 
 func (e *StatusError) Unwrap() error { return core.ErrPeerUnavailable }
 
