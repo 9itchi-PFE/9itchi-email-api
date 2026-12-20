@@ -15,6 +15,9 @@ type Client struct {
 	BaseURL string
 	APIKey  string
 	HTTP    *http.Client
+	// Long is for ReadOffer, which waits for job-api's AI read (100 s an attempt): shorter and job-api's call to ai-api
+	// is cut while it is still going.
+	Long *http.Client
 }
 
 func New(baseURL, apiKey string) *Client {
@@ -22,6 +25,7 @@ func New(baseURL, apiKey string) *Client {
 		BaseURL: baseURL,
 		APIKey:  apiKey,
 		HTTP:    &http.Client{Timeout: 50 * time.Second},
+		Long:    &http.Client{Timeout: 110 * time.Second},
 	}
 }
 
@@ -47,7 +51,7 @@ func (c *Client) ReadOffer(ctx context.Context, rawURL, text string) (*core.Offe
 		URL  string `json:"url"`
 		Text string `json:"text,omitempty"`
 	}{URL: rawURL, Text: text}
-	err := httpx.Do(ctx, c.HTTP, httpx.Request{
+	err := httpx.Do(ctx, c.Long, httpx.Request{
 		Method: http.MethodPost, URL: httpx.URL(c.BaseURL, "/internal/offers/read"), APIKey: c.APIKey, Body: body,
 	}, &out)
 	if err != nil {
